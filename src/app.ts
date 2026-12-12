@@ -1,0 +1,108 @@
+import fastify from 'fastify'
+import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { ServerResponse } from 'node:http'
+import { inspectAll,invoke,type Invoke } from './clients.ts'
+import { normalize,sample } from './protocol.ts'
+import { Store,card,current,type Goal } from './store.ts'
+import { EngineLoop } from './engine.ts'
+import { proof } from './proof.ts'
+
+function publicGoal(g:Goal){
+  return {...g,proof:g.phase==='delivered'?proof(g):undefined,jobs:g.jobs.map(({token,...job})=>job)}
+}
+export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspectAll;port?:number}={}){
+  const app=fastify({logger:false,bodyLimit:160000,requestTimeout:30000})
+  const store=new Store(dir)
+  const port=options.port||4737
+  const hosts=['127.0.0.1:'+port,'localhost:'+port]
+  const token=randomBytes(32).toString('hex')
+  const observers=new Set<ServerResponse>()
+  const notify=(g:Goal)=>{for(const res of observers)res.write('data: '+g.id+'\n\n')}
+  const loop=new EngineLoop(store,options.call||invoke,notify)
+  let includeClaude=false
+  const health=()=>options.health?options.health():inspectAll(includeClaude)
+  let status:Awaited<ReturnType<typeof health>>|undefined,probe:ReturnType<typeof health>|undefined,checked=0
+  async function clients(fresh=false){
+    if(status&&!fresh&&Date.now()-checked<60000)return status
+    if(!probe)probe=health().then(s=>{status=s;checked=Date.now();return s}).finally(()=>{probe=undefined})
+    return probe
+  }
+  app.addHook('onRequest',async(req,reply)=>{
+    const h=req.headers
+    reply.headers({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
+      'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"})
+    if(!hosts.includes(h.host||'') || (h.origin && h.origin!=='http://'+h.host) || h['sec-fetch-site']==='cross-site')
+      return reply.code(403).send({error:'仅限本机工作台访问'})
+    if(req.method==='POST'&&(h['x-a2a-token']!==token || !h['content-type']?.startsWith('application/json')))
+      return reply.code(403).send({error:'请刷新工作台后再试'})
+  })
+  app.setErrorHandler((error:Error,_req,reply)=>reply.code(400).send({error:error.message.slice(0,320)}))
+  for(const [url,path,type] of [
+    ['/','../public/index.html','text/html; charset=utf-8'],['/ui.js','../public/ui.js','text/javascript; charset=utf-8'],
+    ['/style.css','../public/style.css','text/css; charset=utf-8'],['/icons.js','../node_modules/lucide/dist/umd/lucide.min.js','text/javascript']
+  ]){
+    app.get(url,async(_req,reply)=>reply.type(type).send(readFileSync(new URL(path,import.meta.url))))
+  }
+  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.3.0'}))
+  app.post('/api/stop',async(_req,reply)=>{
+    if(store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
+      return reply.code(409).send({error:'当前有任务在运行，请先暂停并等待在途调用结束，或在看板停止目标。'})
+    setImmediate(()=>{void app.close()})
+    return {ok:true}
+  })
+  app.get('/api/init',async()=>({token,sample}))
+  app.get('/api/clients',async req=>clients((req.query as any).refresh==='1'))
+  app.post('/api/clients/enable-claude',async()=>{
+    if(probe)await probe
+    includeClaude=true
+    return clients(true)
+  })
+  app.get('/api/goals',async()=>store.list().map(g=>({id:g.id,title:g.title,phase:g.phase,created:g.created,
+    updated:g.updated,paused:g.paused,failed:g.jobs.some(j=>j.state==='failed'),count:g.cards.length,accepted:g.cards.filter(c=>c.state==='accepted').length})))
+  app.get('/api/goals/:id',async req=>publicGoal(store.get((req.params as any).id)))
+  app.get('/api/events',async(req,reply)=>{
+    reply.hijack()
+    const res=reply.raw
+    res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache','Connection':'keep-alive'})
+    res.write('data: connected\n\n');observers.add(res)
+    const timer=setInterval(()=>res.write(': ping\n\n'),20000)
+    res.on('close',()=>{clearInterval(timer);observers.delete(res)})
+  })
+  app.post('/api/goals',async(req,reply)=>{
+    const input=normalize(req.body)
+    const health=await clients()
+    const missing=health.find(s=>!s.ready&&(input.workers.includes(s.engine)||s.engine===input.lead))
+    if(missing)return reply.code(409).send({error:missing.engine+' '+missing.status+'，完成登录后刷新连接状态'})
+    const request=(req.body as {requestId?:string}).requestId
+    if(!request)throw new Error('缺少 requestId')
+    const goal=store.create(input,request)
+    loop.refresh(goal.id);loop.pump()
+    return {id:goal.id}
+  })
+  app.post('/api/goals/:id/:action',async(req)=>{
+    const {id,action}=req.params as {id:string;action:string}
+    if(action==='retry'){
+      const goal=store.get(id)
+      const missing=(await clients(true)).find(c=>!c.ready&&(goal.workers.includes(c.engine)||goal.lead===c.engine))
+      if(missing)throw new Error(missing.engine+' '+missing.status)
+    }
+    loop.control(id,action)
+    return {ok:true}
+  })
+  app.get('/api/goals/:id/download/:file',async(req,reply)=>{
+    const {id,file}=req.params as {id:string;file:string}
+    const goal=store.get(id)
+    if(file==='delivery.md'&&goal.phase==='delivered'&&current(card(goal,goal.finalKey!))){
+      store.export(goal)
+    }else if(file==='record.json'||(file==='plan.json'&&goal.plan)||(file==='verification.json'&&goal.phase==='delivered'))store.export(goal)
+    else return reply.code(404).send({error:'成果暂不可用'})
+    return reply.header('Content-Disposition','attachment; filename="'+file+'"').type('application/octet-stream')
+      .send(readFileSync(join(store.folder(goal),file)))
+  })
+  app.addHook('onReady',async()=>{loop.start()})
+  app.addHook('preClose',async()=>{for(const res of observers)res.end();await loop.stop()})
+  app.addHook('onClose',async()=>store.close())
+  return {app,store,loop}
+}

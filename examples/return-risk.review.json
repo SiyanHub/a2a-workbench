@@ -1,0 +1,24 @@
+{
+  "schemaVersion": "0.1",
+  "goalId": "weekly-report",
+  "goalVersion": 1,
+  "taskKey": "risks",
+  "taskRevision": 1,
+  "submissionId": "risks-submission-1",
+  "decision": "return",
+  "findings": [
+    {
+      "checkId": "risk-links",
+      "verdict": "fail",
+      "reason": "共两条风险，第二条“测试设备延期”缺少原文链接。",
+      "evidence": ["sample-links-check-1", "risks-submission-1"]
+    },
+    {
+      "checkId": "risk-truth",
+      "verdict": "pass",
+      "reason": "逐条与纪要第 3、5 段核对，两项风险及其影响与原文一致。",
+      "evidence": ["sample-minutes-v1", "risks-submission-1"]
+    }
+  ],
+  "nextAction": "为第二条补充指向纪要第 5 段的链接，保留第一条和原有结论，重新提交完整风险清单。"
+}

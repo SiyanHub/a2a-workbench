@@ -1,0 +1,93 @@
+import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
+import { join,resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { mkdtempSync,mkdirSync,readFileSync } from 'node:fs'
+import { createApp } from '../src/app.ts'
+import { simulated } from './fixture.ts'
+const live=process.argv.includes('--live')
+const dir=mkdtempSync(join(tmpdir(),'a2a-browser-'))
+const shots=resolve('.local/screens')
+mkdirSync(shots,{recursive:true})
+const port=live?4737:4773
+const app=live?null:createApp(dir,{port,call:simulated(1),health:async()=>[
+  {engine:'codex',installed:true,ready:true,status:'已登录',version:'mock'},
+  {engine:'claude',installed:true,ready:true,status:'已登录',version:'mock'}
+]}).app
+if(app)await app.listen({host:'127.0.0.1',port})
+const browser=await chromium.launch({channel:'chrome',headless:true})
+const errors:string[]=[]
+try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}})
+  page.setDefaultTimeout(6000)
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('console',e=>{if(['error','warning'].includes(e.type()))errors.push(e.text())})
+  await page.goto('http://127.0.0.1:'+port+'/',{waitUntil:'domcontentloaded'})
+  const click=async(s:string)=>page.locator(s).first().click()
+  const action=async(a:string)=>click('[data-do="'+a+'"]')
+  await page.locator('.person').first().waitFor({state:'attached'})
+  if(!live){
+    await action('new')
+    await action('example')
+    assert.equal(await page.locator('[name=member]:checked').count(),2)
+    await page.locator('#name').fill('模拟与安全 <img src=x onerror="alert(1)">')
+    await page.locator('#source').fill('样例 <script>alert(1)</script>')
+    await click('#submit')
+    await page.locator('.headline .delivered').waitFor()
+    assert(await page.locator('h1').innerText().then(x=>x.includes('<img')))
+    assert.equal(await page.locator('img').count(),0)
+    await page.reload()
+  }
+  await page.locator('.headline .delivered').waitFor()
+  await page.locator('.taskLine').first().waitFor()
+  assert.equal(await page.locator('.taskLine .tag.accepted').count(),3)
+  await page.locator('.person').first().waitFor({state:'attached'})
+  for(const width of [1440,1024,820,390,320]){
+    await page.setViewportSize({width,height:width===1440?1000:880})
+    const check=async()=>{
+      const sizes=await page.evaluate(()=>[document.documentElement.scrollWidth,window.innerWidth])
+      assert(sizes[0]<=sizes[1],JSON.stringify(sizes))
+    }
+    await action('overview')
+    await check()
+    if(live&&(width===1440||width===390))await page.screenshot({path:join(shots,'overview-'+width+'.png'),fullPage:true})
+    await action('kanban')
+    await check()
+    await click('.ticket')
+    await page.locator('#drawer[open]').waitFor()
+    assert(await page.locator('#drawer .criterion.pass').count()>0)
+    await page.keyboard.press('Escape')
+    await action('history')
+    await check()
+    await action('source')
+    await check()
+    if(!live)assert((await page.locator('.raw').nth(1).innerText()).includes('<script>'))
+    await action('new')
+    await action('example')
+    assert((await page.locator('#source').inputValue()).includes('[P1]'))
+    const overflow=await page.locator('#compose').evaluate(el=>el.scrollWidth>el.clientWidth+1)
+    assert(!overflow,'表单超出边界 '+width)
+    await page.keyboard.press('Escape')
+    console.log('OK viewport',width)
+  }
+  await page.setViewportSize({width:1360,height:920})
+  await action('overview')
+  const pending=page.waitForEvent('download')
+  await click('.headline a[download]')
+  const file=await pending
+  assert(readFileSync(await file.path(),'utf8').includes('[P1]'))
+  if(!live){
+    await click('[data-key=risks]')
+    assert.equal(await page.locator('.ver').count(),2)
+    await click('[data-ver="0"]')
+    assert.equal(await page.locator('#drawer .criterion.fail').count(),1)
+    await page.keyboard.press('Escape')
+  }
+  await action('connect')
+  await page.locator('.connect .panel').first().waitFor()
+  await action('files')
+  await click('.library button')
+  await page.locator('.filecard').waitFor()
+  assert.deepEqual(errors,[])
+  console.log('OK '+(live?'live read-only':'mock submit')+' / evidence / downloads / files / connections')
+}finally{await browser.close();if(app)await app.close()}

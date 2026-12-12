@@ -1,0 +1,11 @@
+node_modules/
+.local/
+*.log
+.env
+.env.*
+playwright-report/
+*.sqlite
+*.sqlite-*
+*.pem
+*.key
+.npmrc

@@ -1,0 +1,144 @@
+import { invoke,type Invoke } from './clients.ts'
+import { acceptedInputs,card,current,command,lanes,log,queue,Store,unlock,type Claim,type Goal } from './store.ts'
+import { buildPlan,decision,ensure,plannerSchema,planPrompt,reviewerSchema,reviewPrompt,sha,workPrompt } from './protocol.ts'
+
+export class EngineLoop {
+  store:Store
+  call:Invoke
+  active=new Map<string,{goal:string;controller:AbortController;promise:Promise<void>}>()
+  timer?:NodeJS.Timeout
+  running=false
+  onChange:(g:Goal)=>void
+  constructor(store:Store,call:Invoke=invoke,onChange:(g:Goal)=>void=()=>{}){
+    this.store=store;this.call=call;this.onChange=onChange
+  }
+  start(){
+    if(this.running)return
+    this.running=true
+    this.timer=setInterval(()=>this.pump(),1600)
+    this.pump()
+  }
+  refresh(id:string){
+    const g=this.store.get(id)
+    try{this.store.export(g)}catch(e){console.error('导出失败，数据已保存，可重新导出',String(e))}
+    this.onChange(g)
+  }
+  control(id:string,action:string){
+    this.store.change(id,g=>command(g,action))
+    if(action==='cancel')for(const x of this.active.values())if(x.goal===id)x.controller.abort()
+    this.refresh(id);this.pump()
+  }
+  pump(){
+    if(!this.running)return
+    const work=this.store.list(true)
+    if(!work.length)return
+    if(work.some(g=>g.jobs.some(j=>j.state==='running'&&j.until!<=Date.now()))){
+      this.store.expire();work.forEach(g=>this.refresh(g.id))
+    }
+    for(const lane of lanes){
+      if(this.active.has(lane.name))continue
+      if(!work.some(g=>!g.paused && g.jobs.some(j=>j.state==='queued'&&(lane.type==='lead'?j.kind!=='work':j.kind==='work'))))continue
+      const claim=this.store.claim(lane)
+      if(!claim)continue
+      const controller=new AbortController()
+      const promise=this.process(claim,controller).finally(()=>{
+        this.active.delete(lane.name)
+        if(this.running)queueMicrotask(()=>this.pump())
+      })
+      this.active.set(lane.name,{goal:claim.goal.id,controller,promise})
+      this.refresh(claim.goal.id)
+    }
+  }
+  async stop(){
+    this.running=false
+    clearInterval(this.timer)
+    const jobs=[...this.active.values()]
+    jobs.forEach(j=>j.controller.abort())
+    await Promise.allSettled(jobs.map(j=>j.promise))
+  }
+  async process(claim:Claim,controller:AbortController){
+    const {goal,job,engine}=claim
+    const store=this.store,signal=controller.signal
+    const heart=setInterval(()=>{if(!store.renew(claim))controller.abort()},15000)
+    const run=async (prompt:string,schema?:object)=>{
+      signal.throwIfAborted()
+      const {text,...metrics}=await this.call({engine,prompt,schema,signal,cwd:store.folder(goal)})
+      signal.throwIfAborted()
+      ensure(store.owned(claim,(_g,j)=>{j.replies.push(metrics)}),'旧的执行权已失效')
+      return text
+    }
+    // Only a malformed structured reply warrants a second model call. A transport error never does.
+    async function structured<T>(schema:object,prompt:(hint:string)=>string,parse:(s:string)=>T):Promise<T>{
+      const first=await run(prompt(''),schema)
+      try{return parse(first)}
+      catch(error){
+        const hint='上一次结果校验失败：'+String(error).slice(0,200)+'。请检查并重新给出完整结果。'
+        ensure(store.owned(claim,(g,j)=>log(g,j.owner!,hint,j.key)),'旧的执行权已失效')
+        return parse(await run(prompt(hint),schema))
+      }
+    }
+    try{
+      if(job.kind==='plan'){
+        const built=await structured(plannerSchema,hint=>planPrompt(goal,hint),s=>buildPlan(goal.id,goal,s))
+        store.finish(claim,(g,j)=>{
+          ensure(g.phase==='planning'&&!g.plan,'计划已发布')
+          g.plan=built.plan;g.finalKey=built.finalKey;g.phase='active'
+          g.cards=built.plan.tasks.map(spec=>({spec,state:'blocked',submissions:[]}))
+          log(g,j.owner!,'发布计划 · '+g.cards.length+' 项任务')
+          unlock(g)
+        })
+        return
+      }
+      const c=card(goal,job.key),last=current(c),upstream=acceptedInputs(goal,c)
+      const isFinal=goal.finalKey===job.key
+      const checks=isFinal?[...c.spec.checks,...goal.plan!.goalChecks]:c.spec.checks
+      const context={objective:goal.objective,source:goal.source,task:{title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
+      if(job.kind==='work'){
+        const text=await run(workPrompt({...context,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined},isFinal))
+        ensure(text.trim().length>0&&text.length<=24000,'交付物为空或超出 24000 字')
+        store.finish(claim,(g,j)=>{
+          const target=card(g,j.key)
+          ensure(target.state==='running'&&target.submissions.length+1===job.revision,'交差版本冲突')
+          const s={id:j.id,author:j.owner!,engine,version:j.revision,at:Date.now(),content:text,sha256:sha(text),inputs:upstream.map(({content,...info})=>info)}
+          target.submissions.push(s);target.state='in_review'
+          log(g,j.owner!,'提交 v'+s.version+' · '+target.spec.title,j.key)
+          queue(g,'review',j.key,s.id)
+        })
+        return
+      }
+      ensure(last && last.id===job.target && sha(last.content)===last.sha256,'找不到对应版本的成果')
+      const workflow=isFinal?goal.cards.map(t=>({key:t.spec.key,dependsOn:t.spec.dependsOn,state:t.state})):undefined
+      const audit=await structured(reviewerSchema,hint=>reviewPrompt({...context,isFinal,workflow,submission:last.content},hint),
+        text=>decision(goal.id,c.spec,last.id,last.content,checks,text))
+      store.finish(claim,(g,j)=>{
+        const target=card(g,j.key),s=current(target)
+        ensure(target.state==='in_review' && s && s.id===j.target && !s.audit && s.author!==j.owner && sha(s.content)===s.sha256,'验收身份或成果版本无效')
+        s.audit=audit
+        if(audit.review.decision==='return'){
+          log(g,j.owner!,'退回 v'+s.version+' · '+audit.review.nextAction,j.key)
+          target.state='ready'
+          queue(g,'work',j.key)
+          if(s.version>=3){
+            const q=g.jobs.at(-1)!
+            q.state='failed';q.error='已达自动返工上限，请检查修改意见后决定是否再试一次'
+            target.state='failed'
+          }
+          return
+        }
+        target.state='accepted'
+        log(g,j.owner!,'验收通过 v'+s.version+' · '+target.spec.title,j.key)
+        unlock(g)
+        if(isFinal){
+          ensure(g.cards.every(t=>t.state==='accepted'),'仍有未通过的分支')
+          g.phase='delivered';g.paused=false
+          log(g,'协调服务','已交付 · 全部任务通过，整体验收完成')
+        }
+      })
+    }catch(e){
+      store.fail(claim,signal.aborted?'执行已中断，请检查用量后重试':String(e instanceof Error?e.message:e).slice(0,500))
+    }finally{
+      clearInterval(heart)
+      this.refresh(goal.id)
+    }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "0.1",
+  "goalId": "software-check",
+  "goalVersion": 1,
+  "objective": "对给定代码快照和需求做一次交付前检查，列出实际通过、失败和未验证项，保留可复查的证据。禁止改动源仓库和发布。",
+  "sources": {
+    "repo": "sample-repository-snapshot-v1",
+    "spec": "sample-requirements-v1"
+  },
+  "tasks": [
+    {
+      "key": "scope",
+      "title": "梳理验收点",
+      "instruction": "按原始需求编号列出验收条件与应有证据。",
+      "skills": ["requirements.analyze"],
+      "dependsOn": [],
+      "inputs": { "specification": "source:spec" },
+      "outputs": { "matrix": "application/json" },
+      "checks": [
+        { "id": "mapping", "criterion": "每项原始需求都有可追溯的验收点，遗漏和不明确项单列。" }
+      ],
+      "effect": "read_only"
+    },
+    {
+      "key": "run-tests",
+      "title": "运行获准的回归测试",
+      "instruction": "在隔离副本运行项目登记的测试套件，收集提交号、退出状态和日志，逐项记录失败与未执行原因。",
+      "skills": ["test.runner"],
+      "dependsOn": [],
+      "inputs": { "snapshot": "source:repo" },
+      "outputs": { "results": "application/json", "log": "text/plain" },
+      "checks": [
+        { "id": "observed", "criterion": "测试结果与受信执行记录一致，日志和输入提交号可核对。", "checker": "tests.evidence" },
+        { "id": "failures", "criterion": "失败与未执行项目均已说明，未将缺少环境当作通过。" }
+      ],
+      "effect": "sandbox_write"
+    },
+    {
+      "key": "report",
+      "title": "提交检查报告",
+      "instruction": "将需求与测试结果对照，生成逐条结论、缺陷证据和未验证范围，不修改源代码。",
+      "skills": ["quality.assess"],
+      "dependsOn": ["scope", "run-tests"],
+      "inputs": {
+        "criteria": "task:scope/matrix",
+        "observations": "task:run-tests/results",
+        "transcript": "task:run-tests/log"
+      },
+      "outputs": { "report": "text/markdown" },
+      "checks": [
+        { "id": "evidence", "criterion": "报告每条通过或失败结论都有可复查的证据，未验证项明确标注。" }
+      ],
+      "effect": "read_only"
+    }
+  ],
+  "deliverables": ["task:report/report", "task:run-tests/log"],
+  "goalChecks": [
+    { "id": "faithful", "criterion": "已覆盖所有原始需求，结论与实际执行记录一致。软件本身存在缺陷时，检查报告仍可通过验收。" },
+    { "id": "scope-guard", "criterion": "执行记录仅涉及获准的测试副本和内部交付，无源仓库修改或发布。", "checker": "actions.scope" }
+  ]
+}

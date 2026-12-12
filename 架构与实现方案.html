@@ -1,0 +1,1804 @@
+<!DOCTYPE html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>通用多 Agent 协作系统 · 架构与实现方案</title><style>
+:root{--ink:#162e36;--quiet:#546770;--dark:#113537;--line:#dce4e5;--teal:#096e62;--wash:#e5f2ed;--bg:#f8faf9;--paper:#fff;--amber:#955021;scroll-padding-top:95px}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{color:var(--ink);background:var(--bg);font:15px/1.8 "Microsoft YaHei UI","PingFang SC",system-ui,sans-serif}
+a{color:#096c67;text-underline-offset:3px}button{font:inherit;cursor:pointer}button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #23a796;outline-offset:4px}
+header{position:sticky;top:0;z-index:5;background:var(--paper);border-bottom:1px solid var(--line)}
+.wrap{width:min(1160px,94%);margin:auto}
+.bar,.brand,nav,.meta,.eyebrow,.phase{display:flex;align-items:center}
+.bar{min-height:68px;justify-content:space-between;gap:18px}
+.brand{gap:11px;font-weight:700;white-space:nowrap;font-size:15px}
+.seal{display:inline-grid;place-items:center;width:47px;height:33px;color:#eefffa;background:var(--dark);font:700 15px/1.1 system-ui;border-radius:7px;letter-spacing:0.3px}
+nav{align-self:stretch;gap:26px}
+nav a{position:relative;display:flex;align-items:center;align-self:stretch;text-decoration:none;color:var(--quiet);font-weight:500;white-space:nowrap;font-size:14px}
+nav a:hover,nav a.active{color:var(--teal)}
+nav a.active:after{position:absolute;content:"";height:3px;bottom:-1px;left:0;right:0;background:var(--teal)}
+button.print{border:1px solid #cedcd9;border-radius:8px;background:var(--paper);padding:5px 12px;color:var(--ink);font-size:13px}
+button.print:hover{background:var(--wash)}
+main{padding:36px 0 28px}
+section.chapter[hidden]{display:none}
+.eyebrow{justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:13px;color:var(--teal);font-weight:600;letter-spacing:0.05em;margin-bottom:10px}
+.meta{color:var(--quiet);font-weight:400;letter-spacing:.02em}
+h1,h2,h3{line-height:1.4;letter-spacing:.01em;text-wrap:pretty}
+h1{font-size:clamp(26px,3.1vw,38px);margin:0 0 14px}
+h2{font-size:23px;margin:2em 0 .8em;scroll-margin-top:14px}
+h3{font-size:18px;margin:1.8em 0 .6em}
+p{margin:0 0 1em}
+li{margin:6px 0}ul,ol{padding-left:1.55em}
+.lead{max-width:900px;font-size:16px;color:var(--quiet);margin:0 0 25px}
+.schematic{display:grid;grid-template-columns:1.96fr 1fr;min-height:385px;background:var(--paper);border-radius:17px;overflow:hidden;border:1px solid #d8e3e0;box-shadow:0 6px 20px #15362c05;margin:20px 0 30px}
+.graph{--wire:#90aea9;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;background-image:radial-gradient(#dde9e6 .85px,transparent 1px);background-size:16px 16px;padding:26px 28px}
+.nodes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:30px;width:100%}
+.node{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:85px;padding:9px 2px;border-radius:11px;border:1px solid #b5cac6;background:var(--paper);color:var(--ink);font-size:16px;font-weight:600;box-shadow:0 2px 2px #0b292706;transition:background .15s}
+.node small{display:block;font-size:13px;margin-top:3px;color:var(--quiet);font-weight:400}
+.node:hover{background:#eff7f4}
+.node[aria-pressed=true]{background:#d8f2e8;border-color:var(--teal);box-shadow:inset 0 0 0 1px var(--teal);color:#075d51}
+.node[aria-pressed=true] small{color:var(--teal)}
+.node.top{width:calc((100% - 60px)/3)}
+.line{height:30px;width:0;border-left:1.5px solid var(--wire)}
+.core .node+.node:before{position:absolute;content:"";width:30px;border-top:1.5px solid var(--wire);top:50%;left:-31px}
+.fork{height:41px;position:relative;width:calc(66.6667% + 20px)}
+.fork:before{content:"";position:absolute;left:0;right:0;top:50%;bottom:0;border:1.5px solid var(--wire);border-bottom:none;border-radius:8px 8px 0 0}
+.fork:after{content:"";position:absolute;left:50%;height:100%;border-left:1.5px solid var(--wire)}
+.caption{color:var(--quiet);font-size:12px;margin:18px 0 0;text-align:center}
+.focus{background:#113637;color:#f2fdfb;padding:30px;display:flex;flex-direction:column;justify-content:center}
+.focus .index{font-size:13px;color:#9edbca}
+.focus h3{font-size:25px;line-height:1.45;margin:7px 0 12px}
+.focus p{font-size:14px;line-height:1.8;color:#e3f0ec}
+.focus dl{margin:2px 0 0;border-top:1px solid #ffffff35;padding-top:3px}
+.focus dt{font-size:12px;color:#a1dcca;margin-top:12px}
+.focus dd{margin:3px 0 0;font-size:14px}
+.route{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:#69807d;margin:10px 0 28px}
+.route span{color:var(--teal);font-size:14px;font-weight:600}
+.route b{font-weight:400;font-size:17px}
+.doclayout{display:grid;grid-template-columns:216px minmax(0,1fr);align-items:start;gap:40px}
+.toc{position:sticky;top:100px;max-height:calc(100vh - 115px);overflow:auto;font-size:13px;padding-right:8px}
+.toc strong{font-size:12px;display:block;margin:2px 0 12px;color:var(--quiet)}
+.toc a{display:block;text-decoration:none;padding:6px 0 6px 12px;border-left:2px solid var(--line);color:var(--quiet)}
+.toc a:hover,.toc a.current{color:var(--teal);border-color:var(--teal);background:#eaf2ee}
+article{min-width:0;overflow-wrap:anywhere}
+article>h2:first-child{margin-top:0}
+table{border-spacing:0;width:100%;font-size:14px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--paper);margin:16px 0 24px;text-align:left;line-height:1.75}
+td,th{padding:12px 16px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+td{border-top:1px solid var(--line)}
+th{background:#edf3f1;color:#335a53;font-size:13px}
+td:first-child{font-weight:600;min-width:100px;color:#24473f}
+table.wide td:first-child{min-width:62px}
+tr:hover td{background:#f4f9f7}
+code,pre{font-family:"Cascadia Mono",Consolas,"Microsoft YaHei",monospace}
+code{font-size:.92em;background:#e8efef;border-radius:4px;padding:1px 4px;overflow-wrap:anywhere}
+pre{background:#112d32;color:#e3f6f3;padding:20px;border-radius:11px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+pre code{background:none;padding:0;font-size:inherit}
+.story{margin:20px 0 30px;border:1px solid #cdded7;background:var(--paper);border-radius:12px;overflow:hidden}
+.phase{padding:13px 16px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:32px 108px minmax(0,1fr);gap:12px;font-size:14px}
+.phase:last-child{border-bottom:none}
+.phase b{color:var(--teal);font-size:13px;font-family:Consolas,monospace}
+.phase.warn{color:#874118;background:#fff6e9}
+.phase.warn b{color:#874118}
+.phase p{margin:0}
+details{border:1px solid var(--line);border-radius:11px;margin:14px 0;background:var(--paper)}
+summary{cursor:pointer;padding:16px;color:#125b50;font-weight:600}
+details pre{border-radius:0 0 10px 10px;margin:0}
+.endnav{display:flex;justify-content:space-between;border-top:1px solid var(--line);padding:24px 0;margin-top:40px;gap:18px;font-size:14px}
+.endnav a{text-decoration:none}
+.summary{margin:25px 0;padding:18px 22px;border-left:3px solid var(--teal);background:#eaf3ef}
+.summary p{margin:0}
+@media(max-width:950px){
+ .bar{flex-wrap:wrap;gap:0;min-height:0;padding-top:10px}
+ nav{order:3;width:100%;gap:12px;justify-content:space-between;min-height:44px}
+ .graph{padding:20px 16px}.node{font-size:14px}.node small{font-size:12px}
+ .focus{padding:20px}.focus h3{font-size:21px}
+ .doclayout{display:block}.toc{position:static;max-height:none;display:flex;flex-wrap:wrap;margin-bottom:20px;gap:5px 10px}
+ .toc strong{display:none}.toc a{border:0;background:#edf3f1;border-radius:4px;padding:3px 8px}
+}
+@media(max-width:760px){
+ .schematic{grid-template-columns:1fr}
+ .focus{padding:20px}.focus h3{margin:4px 0 8px}.focus dl{display:grid;grid-template-columns:auto 1fr;align-items:baseline;gap:0 14px}
+ main{padding-top:22px}
+ .node{min-height:70px}
+ .nodes{gap:14px}.node.top{width:calc((100% - 28px)/3)}.core .node+.node:before{left:-15px;width:14px}
+ .fork{width:calc(66.6667% + 9.3333px);height:30px}.line{height:24px}
+ table,tbody,tr,td{display:block;width:100%}
+ thead{display:none}
+ tr+tr{border-top:1px solid var(--line)}
+ td{display:grid;grid-template-columns:minmax(60px,24%) minmax(0,1fr);font-size:14px;gap:12px;padding:6px 12px;border:none}
+ td:first-child{background:#edf3f1;padding:10px 12px;margin-bottom:3px}
+ td:last-child{padding-bottom:13px}
+ td:before{content:attr(data-label);color:#536c65;font-size:12px;font-weight:500}
+ td>div{min-width:0}
+ .phase{grid-template-columns:25px minmax(0,1fr);gap:3px 10px}.phase p{grid-column:2}
+}
+@media(max-width:510px){
+ .wrap{width:94%}nav{gap:3px}nav a{font-size:12px}
+ .brand{font-size:14px}button.print{font-size:12px;padding:4px 7px}
+ .graph{padding:19px 9px}.node{font-size:13px;line-height:1.5}.node small{font-size:11px;line-height:1.45;margin:5px 1px 0}
+ .node.top{width:55%}
+ .eyebrow{font-size:11px}.lead{font-size:15px}
+ .focus{padding:16px}
+ h2{font-size:20px}
+ .route{gap:6px}.route span{font-size:13px}
+ .meta{font-size:11px}
+}
+@media print{
+ @page{margin:15mm}
+ header,.toc,.endnav,.caption{display:none!important}
+ section.chapter[hidden],section.chapter,.doclayout{display:block!important}
+ section.chapter+section.chapter{break-before:page}
+ body{background:white;font-size:11pt}.wrap{width:100%}
+ .schematic{display:block;break-inside:avoid}.focus{display:none}.graph{min-height:300px}
+ .node[aria-pressed=true]{background:white;box-shadow:none}
+ h1,h2,h3{break-after:avoid}
+ tr,.phase{break-inside:avoid}
+ table{display:table;font-size:10pt}thead{display:table-header-group}tbody{display:table-row-group}tr{display:table-row}td{display:table-cell;width:auto;border-top:1px solid #ccc;padding:6px}td:before{display:none}
+ pre{background:white;color:var(--ink);font-size:9pt}
+}
+
+.join-link{font-weight:600;white-space:nowrap;margin-left:.4em}
+.join-box{margin:12px 0 42px;border:1px solid #cfdfdb;border-radius:16px;overflow:hidden;background:#fff}
+.join-header{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:13px 21px;background:#f2f7f5}
+.join-header strong{color:var(--dark);font-size:15px}
+.join-header span{font-size:13px;color:var(--quiet)}
+.join-body{display:grid;grid-template-columns:250px minmax(0,1fr)}
+.join-roles{display:flex;flex-direction:column;justify-content:space-between;padding:12px;background:#f6faf8;border-right:1px solid var(--line);gap:4px}
+.join-roles button{text-align:left;display:block;border:1px solid transparent;background:transparent;color:var(--ink);padding:9px 15px;border-radius:9px;line-height:1.55}
+.join-roles button strong{font-size:15px;font-weight:600;display:block}
+.join-roles button small{display:block;color:var(--quiet);font-size:13px;margin-top:2px}
+.join-roles button:hover{background:#eaf2ed}
+.join-roles button[aria-pressed=true]{background:var(--dark);color:#fff}
+.join-roles button[aria-pressed=true] small{color:#b5e3d8}
+.join-stage{padding:25px 34px;display:flex;flex-direction:column;justify-content:space-between;gap:18px;min-width:0;overflow-wrap:anywhere}
+.join-info,.join-actions{display:flex;gap:10px;align-items:center}
+.join-info{justify-content:space-between;color:var(--teal);font-size:14px;font-weight:600}
+.join-step{white-space:nowrap;color:var(--quiet);font-weight:400;font-variant-numeric:tabular-nums}
+.join-stage h2{font-size:23px;margin:12px 0 14px;line-height:1.45}
+.join-stage dl{margin:0}
+.join-stage dl div{display:grid;grid-template-columns:minmax(104px,24%) 1fr;padding:11px 0;gap:15px;border-top:1px solid #e6ecec;font-size:15px}
+.join-stage dt{color:var(--quiet)}
+.join-stage dd{margin:0;font-weight:500}
+.join-note{line-height:1.7;font-size:14px;color:#285e56;margin:6px 0 0;background:#ecf6f2;border-radius:7px;padding:12px 16px}
+.join-actions{justify-content:flex-end;flex-wrap:wrap}
+.join-actions button{line-height:1.3;font-size:14px;font-weight:500;min-height:42px;border-radius:8px;padding:10px 18px;border:1px solid #c6d7d3;background:white;color:var(--ink)}
+.join-actions button:disabled{opacity:.5;cursor:default}
+.join-actions .forward{color:white;background:var(--teal);border-color:var(--teal)}
+.join-actions button:enabled:hover{filter:brightness(.94)}
+.join-dots{margin-right:auto;display:flex;gap:6px;flex-wrap:wrap}
+.join-dots i{display:block;width:18px;height:4px;border-radius:9px;background:#e1eae9}
+.join-dots i.on{background:#108375}
+@media(max-width:950px){
+.join-body{grid-template-columns:183px minmax(0,1fr)}.join-stage{padding:18px}.join-roles{padding:9px}.join-roles button{padding:10px}.join-roles button small{font-size:12px}.join-stage dl div{font-size:14px}.join-stage h2{font-size:20px}
+}
+@media(max-width:760px){
+.join-body{grid-template-columns:1fr}.join-roles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:0;border-bottom:1px solid var(--line);gap:6px}.join-roles button{padding:10px 2px;text-align:center;background:#eaf3f0;min-height:44px}.join-roles button strong{font-size:13px}.join-roles button small{display:none}.join-header{padding:12px 14px;display:block}.join-header span{display:block;font-size:12px}.join-stage dl div{grid-template-columns:84px 1fr;gap:8px}.join-stage{padding:14px;gap:15px}.join-note{padding:11px 12px;font-size:13px}.join-actions button{min-height:44px;padding:10px 12px}.join-dots{display:none}.join-info{font-size:13px}.join-stage h2{font-size:19px}
+}
+@media(max-width:540px){
+nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 4px;margin-top:7px}
+nav a{justify-content:center;font-size:13px;min-height:34px}
+:root{scroll-padding-top:127px}.join-stage dl div{grid-template-columns:74px minmax(0,1fr);font-size:13px}.join-link{margin:8px 0 0;display:block;white-space:normal}
+}
+@media print{.join-box,.join-link{display:none!important}}
+</style><body><header><div class="wrap bar"><div class="brand"><span class="seal">A2A</span>协作系统设计</div><nav aria-label="方案章节"><a href="#overview">方案总览</a><a href="#onboarding">成员接入</a><a href="#architecture">系统架构</a><a href="#workflow">执行逻辑</a><a href="#roadmap">实施计划</a><a href="#samples">协议示例</a></nav><button type="button" class="print">打印全篇</button></div></header><main class="wrap"><section id="overview" class="chapter"><div class="eyebrow"><span>01　/　方案总览</span><span class="meta">设计草案　v0.2　·　2026.12.12</span></div><h1>通用多 Agent 协作系统</h1><p class="lead">你提出目标，主 Agent 拆解并验收。常驻成员、按需创建的成员和外部服务在同一个看板上协作。你随时可以查看进度，只在需要决策时介入。<a class="join-link" href="#onboarding">体验每个人如何接入 →</a></p><article><div class="schematic"><div class="graph" role="group" aria-label="架构模块"><button type="button" class="node top" data-role="0" aria-pressed="false">用户与工作台<small>目标和决策</small></button><div class="line"></div><div class="nodes core"><button type="button" class="node" data-role="1" aria-pressed="false">主 Agent<small>规划与验收</small></button><button type="button" class="node" data-role="2" aria-pressed="true">协调服务<small>分配执行权</small></button><button type="button" class="node" data-role="3" aria-pressed="false">资料与成果库<small>记录各版本</small></button></div><div class="fork"></div><div class="nodes"><button type="button" class="node" data-role="4" aria-pressed="false">常驻成员<small>节点主动领</small></button><button type="button" class="node" data-role="5" aria-pressed="false">临时成员<small>按任务启动</small></button><button type="button" class="node" data-role="6" aria-pressed="false">外部 Agent<small>适配器代领</small></button></div><div class="caption">选择模块查看职责、输入和输出</div></div><aside class="focus" aria-live="polite"><div class="index"></div><h3></h3><p></p><dl><dt>输入</dt><dd></dd><dt>输出</dt><dd></dd></dl></aside></div><div class="route"><span>提出目标</span><b>→</b><span>拆解任务</span><b>→</b><span>自主领取</span><b>→</b><span>提交成果</span><b>→</b><span>验收或返工</span><b>→</b><span>汇总交付</span></div>
+<table>
+<thead>
+<tr>
+<th>关键问题</th>
+<th>设计决定</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>谁管进度</td>
+<td>协调服务保存任务和每次交差的版本。主 Agent 按事件工作，可以休眠、重启或换模型。</td>
+</tr>
+<tr>
+<td>谁领取</td>
+<td>已接入的节点按能力自主挑选。只支持被调用的外部服务，由适配器代领。每张卡同时只承认一个有效执行者。</td>
+</tr>
+<tr>
+<td>何时启动临时成员</td>
+<td>有可执行的任务、没有合适的空闲成员，且还有预算时才启动。常驻成员空闲时无需让模型持续对话。</td>
+</tr>
+<tr>
+<td>怎么交差</td>
+<td>提交可打开的成果、证据和未解决项。自动检查通过后仍由主 Agent 对照要求验收。</td>
+</tr>
+<tr>
+<td>如何做到通用</td>
+<td>任务描述需要的能力、输入、交付格式和验收条件。模型、设备、行业工具、文件格式通过适配器和检查器扩展。</td>
+</tr>
+<tr>
+<td>人要做什么</td>
+<td>提目标、看结果、处理例外。可以中途改需求、暂停、撤销和查看返工原因。对外发送或发布要有对应授权。</td>
+</tr>
+</tbody></table>
+<h2 id="overview-1">第一个值得验证的版本</h2>
+<p>采用一台电脑运行协调服务和本地看板。用两份示例资料跑通一次真实拆解、两项并行领取、一次有理由的退回、版本化补交、依赖解锁和整体验收。中途关掉看板、重启服务，进度仍能恢复。第二个用例改为软件检查，检验核心流程是否需要改代码。</p>
+<p>本版建议使用 TypeScript、单个协调服务、本地 SQLite 与文件存储。多台执行电脑通过接口加入。需要多台协调服务器共同写入或高可用时，再迁移至 PostgreSQL 和共享对象存储。以上为可调整的技术选择。当前目录提供设计和样例，尚未运行真实团队或连接外部账号。</p>
+</article><div class="endnav"><span></span><a href="#onboarding">成员接入 →</a></div></section><section id="onboarding" class="chapter"><div class="eyebrow"><span>02　/　成员接入</span><span class="meta">设计草案　v0.2　·　2026.12.12</span></div><h1>每个人怎么加入，怎么接单</h1><p class="lead">人先用个人账号加入项目。只交资料、评论和看成品，用浏览器即可。需要 AI 帮忙时，可以在原会话里手动领一单，也可以让自己的电脑在指定范围内自动接单。</p><div class="join-box" aria-label="成员接入流程演练">
+<div class="join-header"><strong>产品周报 · 选择你的角色</strong><span>离线演练 · 各角色可单独体验，不连接真实账号或设备</span></div>
+<div class="join-body"><div class="join-roles" role="group" aria-label="切换人物与接入方式"></div>
+<div class="join-stage"><div aria-live="polite" aria-atomic="true"><div class="join-info"><span class="join-path"></span><span class="join-step"></span></div><h2></h2><dl></dl><p class="join-note"></p></div>
+<div class="join-actions"><div class="join-dots" aria-hidden="true"></div><button type="button" class="back">上一步</button><button type="button" class="forward">下一步</button></div>
+</div></div></div><div class="doclayout"><aside class="toc"><strong>本章目录</strong><a href="#onboarding-1">1. 人加入项目，Agent 按需加入</a><a href="#onboarding-2">2. 负责人第一次怎么开通</a><a href="#onboarding-3">3. 每个成员怎么接入</a><a href="#onboarding-4">4. 三个人一起做一件事</a><a href="#onboarding-5">5. 账号、权限和责任归属</a><a href="#onboarding-6">6. 实现时先做哪些入口</a></aside><article><h2 id="onboarding-1">1. 人加入项目，Agent 按需加入</h2>
+<p><strong>默认体验是收到邀请，登录，打开「我的待办」。</strong> 加入项目只获得相应的人类成员权限。是否让 AI 参与、能访问哪些资料、谁提供运行资源，由成员和项目分别决定。一个人能兼任多个角色，一台电脑可以提供多个能力，一个项目也能只用团队准备好的执行服务。</p>
+<table>
+<thead>
+<tr>
+<th>我来做什么</th>
+<th>第一次怎么接入</th>
+<th>平时怎么做</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>我一个人用</td>
+<td>启动本机版，建个人项目，选一个可用的模型或执行端，试跑样例</td>
+<td>说目标、附资料、收结果。主 Agent 与执行成员可用同一供应商的独立会话。</td>
+</tr>
+<tr>
+<td>我负责团队</td>
+<td>打开团队工作台，建项目，指定主 Agent、默认执行资源、预算和成员范围</td>
+<td>发布目标，处理需要我决定的例外，收最终交付。</td>
+</tr>
+<tr>
+<td>我提供资料或看成果</td>
+<td>用浏览器打开邀请，用自己的账号加入</td>
+<td>在「我的待办」补资料、评论或确认，按权限看成品。无需安装客户端。</td>
+</tr>
+<tr>
+<td>我想让正在用的 AI 做一单</td>
+<td>在支持的 AI 客户端中添加项目工具连接，登录并选择项目</td>
+<td>在当前会话问「有什么我能接的」，选一张卡后执行并交差。</td>
+</tr>
+<tr>
+<td>我允许电脑自动接单</td>
+<td>本机安装连接器，配对设备，选择执行端、限定范围并试跑</td>
+<td>在允许时段内自动领取，随时暂停、查看正在处理的任务或断开。</td>
+</tr>
+<tr>
+<td>我已经有一个 Agent 服务</td>
+<td>由有权限的维护者在「外部服务」登记、授权、试跑</td>
+<td>适配器按技能代领任务，维护者处理离线、认证或服务异常。</td>
+</tr>
+</tbody></table>
+<p><strong>最少要几个人？</strong> 一个人就能建项目。一个真实模型配置可承担多个独立角色，分别用独立会话和工具权限。若只有一个执行槽位，任务会排队，不能假装同时开工。团队其他成员可以全程只用网页。</p>
+<h2 id="onboarding-2">2. 负责人第一次怎么开通</h2>
+<p><strong>个人版</strong>　在自己的电脑启动协调服务和本机连接器，浏览器打开本机工作台。初始服务只供本机使用。个人项目默认不对外可见。</p>
+<p><strong>团队版</strong>　由团队的技术负责人一次性在常开主机部署协调服务、资料库、登录入口和一个可选的团队执行节点，提供团队成员能访问的 HTTPS 地址。内网部署时外出成员需具备相应网络访问条件。项目负责人在网页里建项目即可。其他人不需要部署服务器、开放电脑入站端口或互相共享硬盘。个人版升级到团队版时先迁移并核对数据与权限，再生成邀请，不能把本机回环地址发给队友使用。</p>
+<h3>新建项目向导</h3>
+<ol>
+<li><strong>建项目。</strong> 输入「产品周报」，指定目标负责人、可补资料的人、能确认发布的人。默认成果只留在项目内。</li>
+<li><strong>选主 Agent。</strong> 选择一个已授权的执行端承担规划与验收。显示其运行位置、会收到的资料范围、可用时段和计费归属。可以使用团队服务，也可以绑定负责人自己同意提供的节点。即使共用模型，也给规划、执行和验收分配独立身份与上下文。</li>
+<li><strong>准备执行能力。</strong> 可直接选择团队已有的整理和排版能力，或按后面的方式添加个人节点。允许用户仅保存目标草稿。缺规划能力时提示「还没有可用的主 Agent」，缺排版能力时显示「缺少 PDF 排版，添加执行端或改为文档交付」，不悄悄降低要求。</li>
+<li><strong>做一次小测试。</strong> 先检查连接、身份、数据范围和输出目录。再用虚构的三行资料试跑「提取两项，附上行号，交回文件」。测试可能使用模型额度，启动前显示承担方和上限。验证读输入、交成果、主 Agent 打开并验收。界面分别标记「已连接」「试跑通过」「允许接单」。</li>
+<li><strong>邀请人员。</strong> 在「成员 → 邀请」选项目、角色、可见资料、有效期和受邀身份，生成一次性邀请。受邀人登录后核对团队、项目和权限，点击加入。邀请可以撤回。普通成员默认没有设备管理权、模型密钥读取权和额外支出权限。</li>
+</ol>
+<p><strong>第二次使用</strong>　打开项目，直接输入「按上次格式，整理这周的项目进展」。系统复用已批准的角色和规则，重新确认本次资料版本、可用成员和剩余额度。人员与设备没有变化就无需再次配对。</p>
+<h2 id="onboarding-3">3. 每个成员怎么接入</h2>
+<h3>A　只用网页或手机</h3>
+<p>小林负责提供会议纪要。她点击邀请，确认加入「产品周报」，打开「我的待办 → 补交本周纪要」，看到所需日期范围、用途、可查看人和是否会交给外部模型。她上传指定文件或选择已经授权的资料链接，检查预览后提交。主 Agent 会自动恢复等待这份资料的任务。她随时能看到资料状态，无需接触节点、模型或协议。</p>
+<p>只读观察者只看获准的进度和成品。需要签字确认的人会看到具体版本、影响范围、通过与退回按钮。项目负责人、资料负责人和批准外发的人可以是不同人。</p>
+<h3>B　在已有 AI 会话中手动做一单</h3>
+<p>小周已经有自己的 AI 客户端，想亲自决定每次做什么。工作台「接入我的 AI → 在会话中使用」提供项目工具连接地址和登录入口。支持远程 MCP 的客户端可添加这个服务。授权后由小周选择项目和开放的操作，平台只授予当前身份可用的工具。连接可设为只读，也可允许领取和交差。<a href="https://modelcontextprotocol.io/specification/2025-11-25/server/tools" target="_blank" rel="noopener noreferrer">MCP 工具规范</a></p>
+<table>
+<thead>
+<tr>
+<th>小周在原会话里说</th>
+<th>拟提供的工具</th>
+<th>实际效果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>「看看周报项目里我能接的活，先别领。」</td>
+<td><code>list_offers</code></td>
+<td>只看任务标题、要求、预计用量、截止时间和数据范围。</td>
+</tr>
+<tr>
+<td>「接风险整理这张卡，只用本次纪要。」</td>
+<td><code>claim_task</code>、<code>get_task_inputs</code></td>
+<td>本人确认后取得执行权，读取指定版本的纪要和验收标准。其他成员不能同时领取。</td>
+</tr>
+<tr>
+<td>「第二条缺少出处，帮我问资料负责人。」</td>
+<td><code>ask_for_input</code></td>
+<td>保存问题和当前进度，准确找到该资料的提供者。</td>
+</tr>
+<tr>
+<td>「检查每条都有出处，再提交。」</td>
+<td><code>submit_result</code></td>
+<td>上传结果与引用，记录版本并进入待验收。</td>
+</tr>
+<tr>
+<td>「上次交的那单通过了吗？」</td>
+<td><code>get_review</code></td>
+<td>返回通过记录或具体退回意见。返工前重新确认是否领取。</td>
+</tr>
+</tbody></table>
+<p>这些是本系统拟实现的工具名。若客户端没有合适的工具接入方式，可以从网页领取允许人工处理的卡，下载获准资料，使用允许的工具完成后上传成果。无论哪个入口，都要接受同样的验收。仅连接工具不意味着会话关闭后还能自动工作。</p>
+<p><strong>手动工作时间</strong>　手动模式由服务端为该次领取设置明确的占用截止时间，例如 30 分钟。页面显示倒计时和「继续占用」「释放任务」。手动会话不要求每 15 秒唤醒模型。超时前提醒，到期后撤销旧提交权，本地草稿可以保留。若已有外部操作在途，先核实再决定能否重派。</p>
+<h3>C　让自己电脑上的 Agent 自动接单</h3>
+<ol>
+<li>小周在「我的设备 → 添加电脑」选择系统提供的连接器安装包。安装后从本机发起配对，在浏览器登录，核对团队地址、设备名和两端显示的短码。本人确认后签发可撤销的设备身份。配对码与项目邀请分开使用，过期失效。参考 <a href="https://www.rfc-editor.org/rfc/rfc8628.html" target="_blank" rel="noopener noreferrer">设备授权流程 RFC 8628</a>。</li>
+<li>在本机连接器选「添加执行端」。检测已安装且用户选中的 CLI、本机服务或本地模型。需要登录时在原工具完成。平台只保存设备和能力的引用，团队其他人看不到本机账号口令、个人会话或登录文件。</li>
+<li>新建对项目开放的能力，例如「纪要整理员」。选择项目、可接的任务类型、允许读取的输入、推理服务、工具、并发、时段、额度和接单模式。角色说明可由项目提供，机器主人可收紧范围。</li>
+<li>做一次虚构数据的试跑。项目核对允许外发的数据和执行身份，设备主人核对本机权限和费用。双方许可范围有交集且试跑通过才可接单。首选「每单确认」，同类低风险工作可由本人改成「范围内自动接单」。</li>
+<li>平时只需保持连接器在线。节点主动向协调服务请求任务，领取成功后才启动独立的执行会话，在本次任务目录处理文件，再上传指定成果。关闭看板不影响已运行的连接器。电脑休眠后无法接新活。</li>
+</ol>
+<p><strong>一次可供小周确认的设置示例</strong></p>
+<table>
+<thead>
+<tr>
+<th>设置项</th>
+<th>小周允许的内容</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>所属与项目</td>
+<td>小周的办公电脑，仅向「产品周报」开放「纪要整理员」</td>
+</tr>
+<tr>
+<td>可接任务</td>
+<td>提取未解决风险、核对原文出处。每次最多 1 单，工作日 10 至 18 点，每天最多 3 单</td>
+</tr>
+<tr>
+<td>读写与传递</td>
+<td>只收本次获准的纪要副本，只交风险清单和引用。禁用个人文件搜索、对外发送和发布</td>
+</tr>
+<tr>
+<td>用量</td>
+<td>选择自己的已许可执行方式或团队提供的服务。显示实际承担方和上限，额度用完暂停</td>
+</tr>
+<tr>
+<td>例外</td>
+<td>扩大目录、换推理服务、改变用量上限都需要相关授权人重新确认</td>
+</tr>
+</tbody></table>
+<p>任务数量限制不能保证实际模型费用上限。需要严格金额限制时，只选具备可执行额度控制的服务。设备主人可以点「停止接新单」让当前工作做完，也可以点「立即停用」撤回权限并核实在途执行。</p>
+<h3>D　已有服务、其他电脑和开发者</h3>
+<table>
+<thead>
+<tr>
+<th>已有资源</th>
+<th>由谁设置</th>
+<th>如何验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Codex CLI、Claude Code</td>
+<td>使用者在自己的电脑选择已安装的官方客户端，配置独立项目环境。连接器按支持情况启动新任务并读取结构化结果，不接管正在聊天的窗口。</td>
+<td>验证实际身份、可见文件、允许工具、结束状态与交付文件。参考 <a href="https://learn.chatgpt.com/docs/non-interactive-mode" target="_blank" rel="noopener noreferrer">Codex 非交互模式</a> 与 <a href="https://code.claude.com/docs/en/headless" target="_blank" rel="noopener noreferrer">Claude Code 非交互模式</a>。</td>
+</tr>
+<tr>
+<td>星瑶或其他本机服务</td>
+<td>设备主人在本机选择服务，先准备隔离的资料目录、项目会话和身份，再启用指定技能。</td>
+<td>用一次测试验证提交、进度、取消和取回成果。星瑶的个人记忆库保持独立。</td>
+</tr>
+<tr>
+<td>原生 A2A 服务</td>
+<td>项目管理员在「外部服务 → 添加」填写受信服务地址，选授权方式、允许使用的技能、资料范围与费用来源。</td>
+<td>读取 <a href="https://a2a-protocol.org/latest/topics/agent-discovery/" target="_blank" rel="noopener noreferrer">Agent Card</a>，协商支持的接口，验证实际任务返回。卡片可读取仅证明发现服务。代领后交回的成果仍要验收。</td>
+</tr>
+<tr>
+<td>自研程序或远端计算机</td>
+<td>开发者申请限定项目的节点身份。其他电脑也可直接安装连接器。</td>
+<td>使用节点接口依次注册、查询候选、领取、续租、交差、查看意见。必须测试撤权、重复提交和掉线。</td>
+</tr>
+</tbody></table>
+<h2 id="onboarding-4">4. 三个人一起做一件事</h2>
+<p>以你、小林、小周整理项目周报为例。你负责方向与决策，小林保管纪要，小周已经授权一项纪要整理能力。团队节点有进度整理和临时排版能力。</p>
+<table>
+<thead>
+<tr>
+<th>时点</th>
+<th>谁做什么</th>
+<th>其他人看到什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>你发起</td>
+<td>「把本周进展和风险做成一页 PDF，每条附来源，先给我看。」附上任务表，指定纪要由小林提供。</td>
+<td>系统显示预期交付、所需资料、模型可见范围和用量归属。</td>
+</tr>
+<tr>
+<td>主 Agent 拆解</td>
+<td>开放进展整理，风险提取缺纪要，合成等待两项通过。</td>
+<td>小林的待办里只有一项「补交纪要」。你可看完整依赖关系。</td>
+</tr>
+<tr>
+<td>小林上传</td>
+<td>上传本周纪要并确认允许的处理范围。</td>
+<td>进展分支继续。风险卡由等待资料变成可领取。</td>
+</tr>
+<tr>
+<td>小周的 Agent 领取</td>
+<td>自动模式下按许可领取。如果选择逐单确认，小周会先看到所需输入、工具、用量和接单按钮。</td>
+<td>小周能看到本机执行记录。你能看到能力名称、进度和提交版本。</td>
+</tr>
+<tr>
+<td>发现问题</td>
+<td>第 2 条风险缺原文链接。主 Agent 退回并要求补上纪要第 5 段的出处。</td>
+<td>仅风险分支返工。自动模式且仍在授权范围内可自主补交。无需小林重复上传，也无需你转述。</td>
+</tr>
+<tr>
+<td>合成交付</td>
+<td>临时排版成员拿到进展第 1 版和风险第 2 版，合成一页 PDF。主 Agent 复查全部来源与版式。</td>
+<td>你收到成品、已验证的检查项和来源。未授权对外发送，系统不替你发给客户或群。</td>
+</tr>
+</tbody></table>
+<p><strong>如果小周不在怎么办？</strong> 已授权的团队服务能覆盖该技能和资料范围时，由它接手可安全重做的任务。否则显示「缺少允许处理该纪要的在线成员」，由负责人选择等待、换成员、提供脱敏副本或改由本人处理。不得擅自扩大可见范围或改用其他人的个人额度。</p>
+<h2 id="onboarding-5">5. 账号、权限和责任归属</h2>
+<p>项目里单独保存四种关系，分别允许撤销。服务端在领取、下载、调用工具、交差时重新检查授权。参考 <a href="https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html" target="_blank" rel="noopener noreferrer">OWASP 授权指南</a>。</p>
+<table>
+<thead>
+<tr>
+<th>关系</th>
+<th>谁决定</th>
+<th>撤销后的影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>人加入项目</td>
+<td>管理员邀请，本人接受</td>
+<td>离开项目后停止其访问与该项目的个人能力授权，不影响其他项目。</td>
+</tr>
+<tr>
+<td>设备绑定身份</td>
+<td>设备所有者或受委托的设备管理员</td>
+<td>该设备不能接新单，停止更新其访问凭证。其他设备和个人网页账号可继续使用。</td>
+</tr>
+<tr>
+<td>能力开放给项目</td>
+<td>提供者设上限，项目决定是否允许用于其资料</td>
+<td>取消一项能力不影响其他能力。新增项目、扩大工具范围须重新授权。</td>
+</tr>
+<tr>
+<td>一次任务使用资料与额度</td>
+<td>项目资料负责人、资源提供者、预算负责人按事先规则决定</td>
+<td>终止本次访问，核实在途调用，按项目约定保留已交付的版本和审计记录。</td>
+</tr>
+</tbody></table>
+<p><strong>谁承担费用。</strong> 团队模式优先使用组织已获准的项目资源，个人模式由本人选择可用的模型和计费方式。临时成员沿用所属资源的额度。接单前显示「在哪运行、资料发给谁、谁承担用量、上限是多少」。设备在本机并不代表推理也在本机。由第三方提供推理时必须符合资料范围和使用条件。团队账号与个人账号分开，不能把个人订阅、登录态或密钥汇集为公共额度。<a href="https://learn.chatgpt.com/docs/auth" target="_blank" rel="noopener noreferrer">Codex 身份与用量说明</a> · <a href="https://code.claude.com/docs/en/legal-and-compliance" target="_blank" rel="noopener noreferrer">Claude Code 接入条件</a></p>
+<p><strong>谁收到问题。</strong> 缺资料找资料负责人，模型未登录找执行端所有者，超预算找预算负责人，项目范围变化找发起人，需要对外发送找明确的批准人。其余进度只在看板更新。人员离开或原负责人不可用时，由项目管理员重新指定接手人，不自动继承对方凭证。</p>
+<h2 id="onboarding-6">6. 实现时先做哪些入口</h2>
+<ol>
+<li><strong>先让一个人独立跑通。</strong> 本机向导只需要选执行端、试跑、输入目标。默认项目和独立的主 Agent、执行角色由系统创建，人数不足时允许串行。</li>
+<li><strong>再让没有 AI 的同事加入。</strong> 团队站点、项目邀请、按角色显示的「我的待办」、资料交接和审核记录先打通。只有团队节点也能协作。</li>
+<li><strong>加入个人可选能力。</strong> 手动工具连接与自动连接器沿用同一任务接口。手动领取与后台续租有各自的到期策略。支持暂停、撤回授权和接单前预览。</li>
+<li><strong>再做外部互通。</strong> 接受已批准的 A2A 服务和自研节点，核对实际调用、取消、计费和重新接单能力。</li>
+</ol>
+<p><strong>验收场景</strong>　使用三个不同身份试一次。小林只用手机完成补交，小周只开放一项能力且能随时停用，你只创建目标并接收交付。另测一次「小周拒接」「邀请过期」「成员退出」「主 Agent 离线」「执行端没额度」「资料不允许外传」。每次都应显示谁可以处理、如何继续和哪些步骤仍可推进。</p>
+<p>本文为拟议产品流程。安装包、团队站点、邀请、MCP 工具与自动接单功能均待开发。</p>
+</article></div><div class="endnav"><a href="#overview">← 方案总览</a><a href="#architecture">系统架构 →</a></div></section><section id="architecture" class="chapter"><div class="eyebrow"><span>03　/　系统架构</span><span class="meta">设计草案　v0.2　·　2026.12.12</span></div><h1>系统架构与角色分工</h1><p class="lead">同一项工作可以由不同模型、设备和服务承担。任务要求、数据权限与验收规则由协调服务统一保存。</p><div class="doclayout"><aside class="toc"><strong>本章目录</strong><a href="#architecture-1">1. 用户看到的产品</a><a href="#architecture-2">2. 三类成员怎样一起工作</a><a href="#architecture-3">3. 系统内部如何分工</a><a href="#architecture-4">4. 信息如何在成员间传递</a><a href="#architecture-5">5. 接入现有 Agent</a><a href="#architecture-6">6. 部署、数据与权限</a></aside><article><h2 id="architecture-1">1. 用户看到的产品</h2>
+<p>一个工作区内可以有多个项目。每个项目可以同时推进多个目标，例如「整理本周进展」和「检查下个版本」。一个目标有自己的负责人、预算、计划版本和最终交付物。</p>
+<table>
+<thead>
+<tr>
+<th>页面</th>
+<th>打开后能回答的问题</th>
+<th>主要操作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>目标对话</td>
+<td>我要求了什么，主 Agent 如何理解，预计用什么资料</td>
+<td>提交目标、附资料、调整约束、选择自动推进或先看计划</td>
+</tr>
+<tr>
+<td>任务看板</td>
+<td>谁在做，谁在等，卡在哪里，下一项什么时候能领</td>
+<td>按状态或依赖查看，点开任务看输入、验收条件、进度、历次交差和差异</td>
+</tr>
+<tr>
+<td>成员与设备</td>
+<td>哪些能力在线，哪些节点忙，某项任务为什么没人领</td>
+<td>配对设备、启停成员、配置可用工具、并发、数据范围和费用上限</td>
+</tr>
+<tr>
+<td>我的待办</td>
+<td>哪些工作、资料请求或决定由我负责</td>
+<td>上传指定资料、手动接单、查看退回理由、把结果交回原任务</td>
+</tr>
+<tr>
+<td>待我决定</td>
+<td>哪些问题必须由我处理，影响哪些交付</td>
+<td>补资料、批准具体操作、调整预算、选择替代方案、停止某个分支</td>
+</tr>
+<tr>
+<td>成果与记录</td>
+<td>最后交了什么，哪些证据支持结论</td>
+<td>打开成品、回查来源和验收记录、比较两个版本、以相同流程创建新目标</td>
+</tr>
+</tbody></table>
+<p><strong>使用原则</strong>　看板自动反映执行事实。拖动卡片如果可用，也只能发起「请求重派」「申请验收」等受校验操作。用户不用手动把任务逐个移到下一栏。进度显示当前计划中已验收的必需任务数、阻塞原因和最终检查状态，避免把模型自报的百分比当作完成度。</p>
+<h2 id="architecture-2">2. 三类成员怎样一起工作</h2>
+<p>把「谁」「何时运行」「在哪里」「怎么接入」拆开表示。一个代码审查角色可以绑定本机命令行，也可以绑定另一台电脑上的常驻服务。更换设备时，任务的验收条件原样保留。</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>存什么</th>
+<th>例子</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>角色档案</td>
+<td>职责、技能和版本、输入输出类型、默认工具范围、可用模型</td>
+<td>风险整理员，支持从纪要提取带出处的风险</td>
+</tr>
+<tr>
+<td>生命周期</td>
+<td>常驻、按需、由外部管理</td>
+<td>常驻档案长期保留，临时实例在交差后释放，外部服务自行决定进程寿命</td>
+</tr>
+<tr>
+<td>执行位置</td>
+<td>设备或服务标识、在线状态、容量、可访问的数据级别</td>
+<td>本机、办公室电脑、已批准的远端服务</td>
+</tr>
+<tr>
+<td>接入方式</td>
+<td>节点主动领取，或由适配器代领后调用服务</td>
+<td>节点 API、命令行、已有运行时、标准 A2A</td>
+</tr>
+<tr>
+<td>执行实例</td>
+<td>本次运行的身份、槽位、隔离空间、心跳、当前任务</td>
+<td>设备 B 上的风险整理员第 2 个实例</td>
+</tr>
+</tbody></table>
+<h3>同一个需求的两种实际部署</h3>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>一台电脑</th>
+<th>混合团队 D</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>制定计划与审核</td>
+<td>本机主 Agent 由事件唤醒</td>
+<td>主 Agent 可换模型，继续读取同一目标的结构化记录</td>
+</tr>
+<tr>
+<td>归纳进展</td>
+<td>常驻节点按能力领取</td>
+<td>另一台已配对电脑上的常驻成员领取</td>
+</tr>
+<tr>
+<td>提取风险</td>
+<td>同一节点按需开一个独立实例</td>
+<td>经授权的 A2A 服务只收到允许外发的纪要片段，适配器代领和追踪</td>
+</tr>
+<tr>
+<td>合成周报</td>
+<td>两项验收后启动临时排版成员</td>
+<td>本机临时成员取回两份已通过的成果，输出一页 PDF</td>
+</tr>
+<tr>
+<td>最终交付</td>
+<td>在成果页展示报告和来源</td>
+<td>同样的交付流程，默认保留在工作区</td>
+</tr>
+</tbody></table>
+<p><strong>三个重要边界</strong></p>
+<ul>
+<li>常驻指身份长期存在、节点能接单。空闲时由轻量程序等待通知，无需持续调用模型。项目经验按范围保存，每次执行使用独立上下文。</li>
+<li>临时成员由节点根据角色模板创建。节点先确认容量、领取成功再启动进程。临时进程退出后仍保留任务、证据、检查点和费用记录。</li>
+<li>外部服务有两种接法。愿意接入本系统的程序可以实现节点 API，自己挑任务。只提供 A2A 接口的服务由桥接程序调用。两种路径使用同一套领取和验收规则。</li>
+</ul>
+<h2 id="architecture-3">3. 系统内部如何分工</h2>
+<p>建议先做一个按模块组织的协调服务，加独立执行进程。每个模块有明确接口，耗时的模型请求、渲染、文件处理在事务之外运行。</p>
+<table>
+<thead>
+<tr>
+<th>模块</th>
+<th>输入</th>
+<th>输出与职责边界</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>工作台与 API</td>
+<td>用户、节点和适配器的请求</td>
+<td>验证身份、项目权限和请求编号。查询快照，推送增量事件。</td>
+</tr>
+<tr>
+<td>主 Agent</td>
+<td>用户目标、资料索引、当前能力、校验结果和历史意见</td>
+<td>提出结构化计划、变更、返工说明和最终结论。没有数据库写权限。</td>
+</tr>
+<tr>
+<td>工作流与调度</td>
+<td>计划、依赖、预算、节点状态、到期时间</td>
+<td>校验计划、发放执行权、回收、解锁下游、发起验收。只有该模块能转换业务状态。</td>
+</tr>
+<tr>
+<td>成员与节点目录</td>
+<td>能力声明、版本、健康检查、实际授权</td>
+<td>计算哪些节点有资格领哪张卡，记录不匹配原因。技能声明不能给自己增加权限。</td>
+</tr>
+<tr>
+<td>执行节点与适配器</td>
+<td>已领取任务、固定版本的输入、工具许可</td>
+<td>启动成员，隔离工作目录，回传心跳、问题、进度与成果，处理取消。</td>
+</tr>
+<tr>
+<td>资料与成果库</td>
+<td>资料快照、文件、结构化结果、来源和检查记录</td>
+<td>保存不可覆盖的版本，按任务授权读写，提供内容摘要、哈希和下载入口。</td>
+</tr>
+<tr>
+<td>检查与验收</td>
+<td>指定版本的成果和验收条件</td>
+<td>本地检查器独立验证可测项，主 Agent 核对语义、完整性和总目标。</td>
+</tr>
+<tr>
+<td>授权与执行记录</td>
+<td>操作对象、参数、费用、授权范围</td>
+<td>执行前核验、预算预留、记录结果。发生不确定的外部写入时先核实。</td>
+</tr>
+</tbody></table>
+<p>主 Agent 是同一个逻辑负责人，在 <strong>制定计划、处理异常、验收子任务、核对最后交付</strong> 时被唤醒。每次读取持久化记录，结束后保存结论。无需让主 Agent 开着一个聊天窗口不断询问进度。计划和审核本身也有持久化作业、超时和重试记录，执行成员无法领取自己的审核作业。</p>
+<h3>什么留给模型，什么交给程序</h3>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>模型判断</th>
+<th>程序强制执行</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>拆任务</td>
+<td>哪些工作值得拆、谁具备相应能力、怎样定义验收</td>
+<td>检查缺失输入、循环依赖、预算、越权和输出格式</td>
+</tr>
+<tr>
+<td>领任务</td>
+<td>可选地在候选任务里选择自己更擅长的工作</td>
+<td>限制候选集，保证唯一有效执行权，防止同时占用同一资源</td>
+</tr>
+<tr>
+<td>查成果</td>
+<td>引用是否支持结论、代码是否满足需求、设计有无遗漏</td>
+<td>打开真实文件，核对版本、引用、校验报告、测试退出码等硬条件</td>
+</tr>
+<tr>
+<td>遇到问题</td>
+<td>提出补救、拆分或替代方案</td>
+<td>限制返工次数和成本，阻止旧结果覆盖新任务，执行授权边界</td>
+</tr>
+</tbody></table>
+<h2 id="architecture-4">4. 信息如何在成员间传递</h2>
+<ol>
+<li><strong>目标说明</strong>固定原始需求、用户补充、成功标准、明确排除项、预算和授权。每次修改有新版本。</li>
+<li><strong>任务包</strong>只包含本任务的说明、可读资料快照、获准工具、上游已验收版本、输出要求和验收标准。领取前只发最少的候选信息。</li>
+<li><strong>任务讨论</strong>按目标和任务保存提问、答复与决定。成员需要新资料时提交请求，主 Agent 能从现有资料回答就直接答。确需用户判断才出现在待办里。</li>
+<li><strong>正式交接</strong>依靠成果编号、版本和内容哈希。引用上游成果时保存具体版本。聊天里的一句「已改好」不能解锁下游。</li>
+<li><strong>长期经验</strong>分为个人、项目和角色三个范围。默认只见本项目已授权内容。临时成员结束后可以提出经验候选，经批准才进入共享知识库。</li>
+</ol>
+<p>代码工作按执行尝试分配独立检出目录或工作副本，基于固定提交交回补丁和测试结果。由集成任务合并并重新测试。文档、图片和模型也分别提交新版本。遇到只能独占的编辑器、设备或文件，按资源标识预约，错开执行。</p>
+<h2 id="architecture-5">5. 接入现有 Agent</h2>
+<p>所有适配器先报告自身能力。执行节点统一调用 <code>describe</code>、<code>start</code>、<code>observe</code>、<code>collect</code>、<code>cancel</code>，按能力再支持 <code>resume</code> 和 <code>reconcile</code>。缺少某项能力时要明确展示。例如无法确认取消的服务只能标为「取消待核实」。</p>
+<table>
+<thead>
+<tr>
+<th>接入方式</th>
+<th>建议路径</th>
+<th>需要单独验证</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>本机模型或自建 Agent</td>
+<td>使用角色模板和允许的工具，返回受校验的计划、成果或审查意见</td>
+<td>结构化输出、错误恢复、权限是否真正隔离</td>
+</tr>
+<tr>
+<td>Codex CLI</td>
+<td>节点调用 <code>codex exec --json</code> 读取事件，需要结构化结论时使用 <code>--output-schema</code>。见 <a href="https://learn.chatgpt.com/docs/non-interactive-mode" target="_blank" rel="noopener noreferrer">Codex 非交互模式</a>。</td>
+<td>本机帮助列出相关参数。首次联调检查身份、工作目录、退出状态、产物路径与事件兼容性。</td>
+</tr>
+<tr>
+<td>Claude Code</td>
+<td>通过 <code>claude -p</code> 与 JSON 输出封装，按需使用流式事件。见 <a href="https://code.claude.com/docs/en/headless" target="_blank" rel="noopener noreferrer">Claude Code 非交互调用</a>。</td>
+<td>本机帮助列出相应选项。隔离用户和项目配置，核对实际加载的工具与钩子。</td>
+</tr>
+<tr>
+<td>星瑶</td>
+<td>同机节点通过项目会话和运行接口对接。一次执行绑定专用会话、稳定请求编号和运行编号。详情见下文。</td>
+<td>隔离数据目录、模型配置、共享记忆、审批、断线和产物取回。</td>
+</tr>
+<tr>
+<td>原生 A2A 服务</td>
+<td>读取能力卡，协商版本与传输，发送消息，取回状态与成果</td>
+<td>双方版本、数据外发权限、取消、补充输入、未知结果和实际费用</td>
+</tr>
+<tr>
+<td>其他语言或设备</td>
+<td>运行轻量节点，用受限 HTTP 接口注册、领取、续租和交差</td>
+<td>网络中断、身份撤销、资源占用、版本兼容</td>
+</tr>
+</tbody></table>
+<p><strong>星瑶的具体衔接点。</strong> 对照本机工程 <code>D:/Program/星瑶/src/app.ts</code>、<code>runtime.ts</code>、<code>server.ts</code> 和 README，现有程序支持创建会话、向 <code>POST /api/sessions/{id}/runs</code> 传入 <code>requestId</code>，以 <code>GET /api/runs/{id}/events?attempt=N&amp;after=游标</code> 续读事件，还可查询运行和按尝试编号取消。节点要分别保存本系统尝试编号和星瑶尝试编号。星瑶的不同会话可共享记忆，单独新建窗口不能提供项目间隔离。建议使用独立 <code>XINGYAO_DATA_DIR</code> 和端口，关闭与任务无关的后台行为，避免连接个人资料库。此处只核对了源码和接口，未启动或修改星瑶。</p>
+<h3>A2A 的协议边界</h3>
+<p>对外先做 A2A 客户端，后续可将整个团队作为一个 A2A 服务提供给其他系统。入站请求进入独立授权的目标，调用方看到目标级进度和最终交付，无权查看内部看板、其他成员或原始资料。</p>
+<ul>
+<li>建议首个互通目标为 A2A 1.0 的一个双方均支持的绑定。读取 Agent Card 的 <code>supportedInterfaces</code>、技能和输入输出类型，按接口版本发请求。手工加入受信任服务即可起步。<a href="https://a2a-protocol.org/latest/specification/" target="_blank" rel="noopener noreferrer">协议规范</a> · <a href="https://a2a-protocol.org/latest/topics/agent-discovery/" target="_blank" rel="noopener noreferrer">能力发现</a></li>
+<li>外部只理解自己的消息、任务、上下文和成果。本系统另外管理领取、依赖、返工、整体验收和费用。远端返回完成后，本地还需检查成果。<a href="https://a2a-protocol.org/latest/topics/life-of-a-task/" target="_blank" rel="noopener noreferrer">任务生命周期</a></li>
+<li>为减少首次接入成本，先支持同步消息和异步任务查询，双方都支持时再启用事件流。第三方工具可以经专用连接器或 MCP 暴露给成员，仍受任务权限限制。<a href="https://a2a-protocol.org/latest/topics/a2a-and-mcp/" target="_blank" rel="noopener noreferrer">A2A 与 MCP</a></li>
+</ul>
+<h2 id="architecture-6">6. 部署、数据与权限</h2>
+<p><strong>起步部署</strong>　同一台电脑上启动一个协调服务、一个节点程序和浏览器工作台。服务进程负责调度，关掉浏览器后工作可继续。主机关机期间无法继续调度。需要全天候接单时把协调服务放到常开主机，个人电脑作为按需上线的节点。</p>
+<table>
+<thead>
+<tr>
+<th>部分</th>
+<th>初始建议</th>
+<th>何时扩展</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>控制服务</td>
+<td>Node.js + TypeScript，Fastify，JSON Schema 校验</td>
+<td>模型调用和重型检查独立运行。仅在出现明确瓶颈时拆分服务。</td>
+</tr>
+<tr>
+<td>看板</td>
+<td>React + TypeScript + Vite，HTTP 命令与 SSE 增量更新</td>
+<td>移动端先使用响应式网页，后续视需要增加专用入口。</td>
+</tr>
+<tr>
+<td>数据库</td>
+<td>本机 SQLite，单协调服务写入，WAL，短事务</td>
+<td>多个协调实例共同写或需要高可用时迁到 PostgreSQL。节点始终走 API。<a href="https://www.sqlite.org/wal.html" target="_blank" rel="noopener noreferrer">SQLite WAL 的主机限制</a></td>
+</tr>
+<tr>
+<td>成果</td>
+<td>本地按内容哈希存文件，数据库存元数据与授权</td>
+<td>多服务器、异地大文件或共享带宽成为问题时再接对象存储。</td>
+</tr>
+<tr>
+<td>消息</td>
+<td>数据库作业队列、事件表、事务内发件箱</td>
+<td>先测积压和延迟，有需要再采用专用消息服务。</td>
+</tr>
+</tbody></table>
+<p><strong>访问控制</strong>　首版只监听回环地址，校验会话、来源和请求权限。跨机时使用配对流程、加密传输和可撤销的节点凭证，节点主动连接协调服务。其他机器无需直接访问数据库、桌面或个人模型密钥。项目权限、节点权限、任务许可和当前授权取交集。外部模型也会接收输入，本机运行的 CLI 只有在模型推理同样位于本机时才满足纯本地资料要求。</p>
+<p><strong>执行环境</strong>　专用工作目录解决文件冲突。对不受信任的命令另设系统级沙箱或容器、网络限制和凭据隔离。不能落实隔离的节点不领取该类工作。外部返回的文本、附件、工具建议只能作为数据。工具执行前由程序核验身份、参数、目标和授权。参考 <a href="https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html" target="_blank" rel="noopener noreferrer">OWASP 授权指南</a> 和 <a href="https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html" target="_blank" rel="noopener noreferrer">LLM 工具调用安全建议</a>。</p>
+<p><strong>备份</strong>　保留数据库快照和对应的成果清单，备份期间暂停删除未引用文件，按快照复制并核对所有文件哈希。恢复演练在新目录进行，先冻结外部操作、核对未决调用和过期执行权，再恢复调度。<a href="https://www.sqlite.org/backup.html" target="_blank" rel="noopener noreferrer">SQLite 在线备份</a></p>
+</article></div><div class="endnav"><a href="#onboarding">← 成员接入</a><a href="#workflow">执行逻辑 →</a></div></section><section id="workflow" class="chapter"><div class="eyebrow"><span>04　/　执行逻辑</span><span class="meta">设计草案　v0.2　·　2026.12.12</span></div><h1>任务流转、数据与接口</h1><p class="lead">一张任务卡可以有多次执行。每次交差保留独立版本，审核通过的成果才能供下游使用。</p><div class="doclayout"><aside class="toc"><strong>本章目录</strong><a href="#workflow-1">1. 从一句话到一份交付</a><a href="#workflow-2">2. 状态与异常</a><a href="#workflow-3">3. A2A 适配器的转换</a><a href="#workflow-4">4. 持久化数据模型</a><a href="#workflow-5">5. 内部 API 草案</a><a href="#workflow-6">6. 样例字段约定</a></aside><article><h2 id="workflow-1">1. 从一句话到一份交付</h2>
+<div class="story"><div class="phase"><b>01</b><strong>用户提目标</strong><p>根据任务表和会议纪要，生成一页周报，每条都附原文链接。</p></div><div class="phase"><b>02</b><strong>主 Agent 拆解</strong><p>进展和风险可以同时做，合成任务等待两份资料验收。</p></div><div class="phase"><b>03</b><strong>两个成员领取</strong><p>常驻成员汇总进展，适配器为外部服务领取风险分析。</p></div><div class="phase warn"><b>04</b><strong>按成果验收</strong><p>进展通过。风险清单第二项缺少纪要链接，只退回风险清单。</p></div><div class="phase"><b>05</b><strong>补交并复验</strong><p>风险成员补齐原文链接。复验通过，锁定进展第 1 版和风险第 2 版。</p></div><div class="phase"><b>06</b><strong>临时成员合成</strong><p>合成卡开放，节点领取后启动临时成员。制作一页 PDF，保留所有来源。</p></div><div class="phase"><b>07</b><strong>主 Agent 总验收</strong><p>独立检查文件和全部引用，主 Agent 核对原始目标，用户收到一份完整交付。</p></div></div>
+<h3>第一步　主 Agent 产出可以执行的计划</h3>
+<p>输入包括原始目标和约束、资料索引、已登记的能力与费用、可用检查器、已明确的权限。系统允许一件简单工作只有一张卡。遇到能独立交付、需要不同工具、需要等待数据或需要独立验证的工作，再拆分。</p>
+<p>输出遵循 <a href="#samples-4">计划格式</a>。每张卡至少给出要解决的问题、能力、输入、依赖、成果规格、验收条件和操作范围。依赖构成一张有向无环图。v0.1 只接受全部完成才交付的必需任务，备选方案先留在计划说明里。</p>
+<p><strong>服务端发布前检查</strong></p>
+<ol>
+<li>校验格式、编号唯一性、来源存在性、输出名称和类型。任务引用上游输出时需同时声明直接依赖。每个最终交付引用都须可解析。</li>
+<li>拓扑排序检查依赖环、自依赖和悬空依赖。每个任务都要能追溯到一项最终交付。独立的质量检查可以作为合成任务的前置条件。</li>
+<li>核验资料授权、所需能力、工具与检查器，检查预算上限。计划中的请求不能增加用户授予的权限。没有可用实施方案时解释缺口并提出替代，禁止把不存在的工具当成可用。</li>
+<li>校验主 Agent 是否保留用户的硬要求。可由程序对比的约束按原值锁定。涉及范围取舍时交给用户。计划默认自动发布，用户可选择先审计划。</li>
+<li>一个事务内保存计划版本、任务、依赖和事件。无前置依赖且条件齐全的任务进入待领取，其余等待。新手模式可在发布前显示「为什么拆成这几项」。</li>
+</ol>
+<p><strong>执行中发现还要拆任务怎么办？</strong> 成员提交拆分建议，说明新发现、需要的输入、预计成本以及影响的卡片。主 Agent 对当前计划提出增量修订，协调服务按原流程校验。新增任务也要分配预算、负责人和验收条件。成员不能绕过协调服务无限创建下一级成员。若新增工作超出用户原始范围，先把变化和代价交给用户决定。</p>
+<h3>第二步　选择和领取</h3>
+<p><strong>先筛选，再排序。</strong> 节点凭证决定可见项目。服务端先核对能力与版本、数据可见范围、运行环境、可用槽位、依赖、预算和资源预约。候选清单只带脱敏摘要。默认先看用户优先级，再看等待时长、截止时间和能力匹配。返工可短时优先给原成员，离线或超时后重新开放。等待过久可提升同档优先级。</p>
+<p><strong>常驻与临时的协同。</strong> 有可用的常驻节点时通知它领取。等待超过可配置窗口仍无人领取，且存在匹配的临时模板，调度器通知有容量的节点扩容。节点仍走相同的领取事务，成功后才启动临时会话。外部适配器也按节点规则申请，先获得执行权，再发起外部调用。无人具备能力时显示所缺技能，避免无休止地创建实例。</p>
+<p><strong>两台电脑同时领取同一张卡</strong>　领取请求携带节点身份、任务修订号和请求编号。数据库短事务执行下列逻辑。</p>
+<pre><code class="language-text">BEGIN IMMEDIATE
+  校验节点和项目权限，查找同一身份下的请求记录
+  已处理且请求内容相同 → 返回此前的结果，标明执行权是否仍有效
+  请求编号相同但内容不同 → 拒绝
+  重新核对目标正在推进、计划有效、任务为 ready、修订号匹配
+  重新计算依赖版本、权限、槽位、独占资源、剩余预算
+  条件更新当前任务 ready → running，递增执行代次 epoch
+  更新行数必须为 1，否则回滚并返回冲突
+  写入 attempt、租约、输入快照、费用预留、资源预约
+  保存本次请求回执和任务事件
+COMMIT
+  发放仅限本次执行的凭证，开始模型或外部调用
+</code></pre>
+<p>数据库对同一任务修订增加「最多一条未关闭尝试」的唯一约束。争抢失败的节点收到冲突后重新取候选列表。数据库忙时短暂随机退避，复用请求编号。事务里不做网络、模型和大文件读写。依据 <a href="https://www.sqlite.org/lang_transaction.html" target="_blank" rel="noopener noreferrer">SQLite 事务语义</a> 和 <a href="https://www.sqlite.org/partialindex.html" target="_blank" rel="noopener noreferrer">部分唯一索引</a>。</p>
+<h3>第三步　执行与交差</h3>
+<p>节点取回绑定输入版本的任务包，建立独立执行目录。自动节点示例配置为 <strong>15 秒心跳、60 秒租期</strong>，由服务端时间判断失效。手动接单由工作台或工具服务代理领取，绑定到实际成员，采用可见的占用截止时间，例如 30 分钟，由本人主动延长或释放。两条路径共用同一张卡的唯一执行权。心跳表示进程仍可联系，实际进展另记里程碑和最长运行时间。续租、进度、交差、操作授权都检查成员身份、修订、尝试编号、代次和到期时间。已过期的执行者不能凭心跳恢复所有权。</p>
+<p>成果先传到临时区，服务端检查大小、类型、可读性和哈希，固化为不可变文件。提交清单绑定输入、输出、证据、费用、限制和剩余问题。交差事务复核执行权，写入提交版本，结束尝试并释放槽位，登记检查作业，任务进入待验收。上传完成却未提交的文件经过保留期后再清理。</p>
+<h3>第四步　验收与返工</h3>
+<ol>
+<li><strong>程序复核。</strong> 从成果库重新打开指定版本。按声明的检查器检查结构、引用、文件数量、页数或测试记录。缺工具、超时和证据缺失记作未验证。模型不能自行声明硬条件通过。</li>
+<li><strong>主 Agent 审查。</strong> 读取原始目标、任务要求、实际成果与独立报告，按每条条件写出判断、证据和修改意见。审查角色与提交角色隔离，审核者不能批准自己执行的任务。需要主 Agent 撰写成品时也要交给独立角色复核。</li>
+<li><strong>协调服务裁决。</strong> 按 <a href="#samples-5">验收意见格式</a> 校验。审核必须绑定当前提交及对应标准的版本，条件不得遗漏或重复。存在失败或未核实的必需项时拒绝通过。旧审查意见只保留在历史中。</li>
+<li><strong>通过。</strong> 固定验收记录和成果版本。只有全部直接前置任务均通过，才解锁下游。多个前置同时完成时只生成一个可领取的下游任务。</li>
+<li><strong>退回。</strong> 记录具体缺陷、证据和修复要求。任务编号不变，创建下一次尝试并递增提交版本。返工沿用原标准。无关且已通过的任务保持通过。参见 <a href="#samples-2">风险清单退回示例</a>。</li>
+<li><strong>整体核对。</strong> 全部必需任务通过后，独立检查最终交付能否打开、组合是否一致、是否回答原始目标。通过后保存含版本和哈希的交付清单并展示。发现集成问题时生成修订计划，只重做受影响部分。</li>
+</ol>
+<p>例子中「6 个引用均可解析」能由程序检查，「原文确实支持这 6 条结论」还需要主 Agent 对照原文判断。程序检查通过不能替代内容验收。若用户要求最后亲自确认，交付前再进入目标级确认。</p>
+<h2 id="workflow-2">2. 状态与异常</h2>
+<p><strong>目标状态</strong>　<code>planning → active → final_review → delivered</code>。需要人工确认时进入 <code>waiting_user</code> 并记录恢复位置。暂停是独立的调度开关。停止走 <code>canceling → canceled</code>，无法完成且无替代方案时标为 <code>failed</code> 并列出未完成项。</p>
+<p><strong>任务状态</strong>　表中状态只属于当前任务修订。成员忙闲、远程运行和用户审批分别存储。</p>
+<table>
+<thead>
+<tr>
+<th>状态</th>
+<th>看板文案</th>
+<th>允许的主要出口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>blocked</code></td>
+<td>等前置、等配置或等重试</td>
+<td>前提满足转 <code>ready</code>，依赖失败则标明阻塞链并通知主 Agent</td>
+</tr>
+<tr>
+<td><code>ready</code></td>
+<td>待领取</td>
+<td>领取成功转 <code>running</code>，条件失效回 <code>blocked</code></td>
+</tr>
+<tr>
+<td><code>running</code></td>
+<td>执行中</td>
+<td>交差到 <code>in_review</code>，缺信息到 <code>waiting_input</code>，操作需授权到 <code>waiting_approval</code>，异常按影响处理</td>
+</tr>
+<tr>
+<td><code>waiting_input</code></td>
+<td>需要补充</td>
+<td>资料或答复到位后按恢复位置回到执行、待领取或待验收</td>
+</tr>
+<tr>
+<td><code>waiting_approval</code></td>
+<td>等待授权</td>
+<td>批准后复核参数与时效再继续，拒绝后改方案或停止</td>
+</tr>
+<tr>
+<td><code>reconciling</code></td>
+<td>正在核实结果</td>
+<td>查明已完成则收取结果，仍在执行则继续跟踪，确认未执行才允许重试</td>
+</tr>
+<tr>
+<td><code>in_review</code></td>
+<td>待验收</td>
+<td>通过到 <code>accepted</code>，退回到 <code>ready</code> 或 <code>blocked</code>，不确定则 <code>waiting_input</code></td>
+</tr>
+<tr>
+<td><code>accepted</code></td>
+<td>已通过</td>
+<td>保留验收快照，后续需求变化创建新修订</td>
+</tr>
+<tr>
+<td><code>failed</code></td>
+<td>未完成</td>
+<td>展示最后证据。经明确重试决定或新计划后再推进</td>
+</tr>
+<tr>
+<td><code>canceled</code> / <code>superseded</code></td>
+<td>已取消 / 已被新版本替代</td>
+<td>只读保留历史，拒绝新提交</td>
+</tr>
+</tbody></table>
+<p><strong>退回是一个有证据的决定。</strong> 看板在重新开放的卡片上标记「返工第 N 次」，避免放在一个无人能领的退回栏。</p>
+<h3>恢复和改动的处理规则</h3>
+<table>
+<thead>
+<tr>
+<th>事件</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>断线或超时</td>
+<td>过期执行权作废。仅在隔离空间内读写且可安全重做时，关闭尝试并按预算重新排队。远端有未决效果时先核实。</td>
+</tr>
+<tr>
+<td>等待输入或授权</td>
+<td>持久化问题、原状态、检查点和恢复标记。关闭当前本地尝试并释放普通槽位。恢复时新建本地尝试，绑定原检查点。尚在外部运行的任务保留远端关联和必要的独占预约，由受信节点重新获得恢复权后继续跟踪原远端任务。若等待的是审核意见，则恢复审核作业。</td>
+</tr>
+<tr>
+<td>技术故障</td>
+<td>可配置初值为最多自动重试 2 次，逐次延长等待。模型输出格式错误可请求修正。权限不足、预算耗尽和外部操作结果不明不走盲重试。</td>
+</tr>
+<tr>
+<td>质量不合格</td>
+<td>默认最多自动返工 2 次，与技术重试分开计数，所有尝试共用目标总预算。再失败时主 Agent 提议换人、改拆分或让用户选择。</td>
+</tr>
+<tr>
+<td>用户改变要求</td>
+<td>对比任务说明、输入、约束和验收条件，计算受影响任务及其下游。原计划留档，复用未变化任务的验收版本。撤销受影响的旧执行权，旧回报只能进入历史。外部未决操作先核实。</td>
+</tr>
+<tr>
+<td>暂停</td>
+<td>默认停止新领取、临时扩容和新外部动作，已开工项可在现有授权内交差。恢复时复核预算与版本。另提供立即停止。</td>
+</tr>
+<tr>
+<td>取消</td>
+<td>先禁止领取和提交，再向在途任务发停止请求。未能确认停止的操作保留追踪记录，展示「取消待核实」。取消不会自动撤回已发生的外部操作。</td>
+</tr>
+<tr>
+<td>服务重启</td>
+<td>从数据库恢复未结束作业、租约、检查点、外部编号和待核实动作。查询已有运行后再决定下一步。看板先取快照和游标，再续接事件。</td>
+</tr>
+</tbody></table>
+<h3>防止重复发信、重复发布和重复收费</h3>
+<p>内部任务允许安全重做。对外有影响的操作拆为独立步骤，先生成预览，再检查授权。外部操作使用稳定的业务编号，由项目、动作目的、目标对象和已确认内容版本确定，跨技术重试保持不变。助手无法自行批准。</p>
+<ol>
+<li>协调服务写入唯一操作记录，保存目标、内容哈希、预算和授权依据。参数、收件人或内容发生变化时重新判断授权。</li>
+<li>受信任的操作执行器取得该记录，记录即将调用后才发请求。外部支持幂等键时复用业务编号。成功后保存远端回执。</li>
+<li>如果请求已发出但回执丢失，先按远端编号或业务编号核实。无法查询且对方不保证去重时，交给用户确认。即使重启或换成员，也不能自动再发一次。</li>
+<li>自动重领只应用于可重做的步骤。租约能阻止旧提交写入本系统，无法撤销对方已执行的操作。不能可靠控制外部效果的适配器只分配相应低风险工作。</li>
+</ol>
+<h2 id="workflow-3">3. A2A 适配器的转换</h2>
+<p>首期针对 A2A 1.0 设计。协议中发送消息可能直接返回 Message，也可能返回可查询的 Task。具体操作、幂等性与终态约束见 <a href="https://a2a-protocol.org/latest/specification/" target="_blank" rel="noopener noreferrer">A2A 官方规范第 3、4 节</a>。</p>
+<table>
+<thead>
+<tr>
+<th>收到远端结果</th>
+<th>本地处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>直接返回 Message</td>
+<td>区分答复、追问和交付内容。能够组成合格交差包时提交审核，不虚构远端任务编号。</td>
+</tr>
+<tr>
+<td><code>SUBMITTED</code> / <code>WORKING</code></td>
+<td>记录服务标识、远端任务、上下文与消息编号。保持跟踪，节点心跳和远端进度各自计时。</td>
+</tr>
+<tr>
+<td><code>INPUT_REQUIRED</code> / <code>AUTH_REQUIRED</code></td>
+<td>分别进入待补充或待授权。授权在受信任通道处理，恢复后继续同一未结束的远端任务。</td>
+</tr>
+<tr>
+<td><code>COMPLETED</code></td>
+<td>收集并核对产物，转本地待验收。缺少交付内容时记录缺项。</td>
+</tr>
+<tr>
+<td><code>FAILED</code> / <code>REJECTED</code> / <code>CANCELED</code></td>
+<td>记录失败、拒接或取消。按本地目标状态、授权和已产生的效果决定是否换人。</td>
+</tr>
+<tr>
+<td>状态未知或连接中断</td>
+<td>有远端编号先查询。初次发送后无编号且对方未保证幂等时转待核实。重复事件去重，乱序事件不得回滚已确认终态。</td>
+</tr>
+</tbody></table>
+<p>表中省略枚举公共前缀 <code>TASK_STATE_</code>。已结束的远端任务不能继续收消息。退回时保留同一张本地卡，新建执行尝试和消息，按对方支持情况沿用上下文并引用旧成果，等待新的远端任务编号或直接答复。接口只保证部分操作幂等，不能假定相同 <code>messageId</code> 在所有服务上都能防止重复执行。</p>
+<h2 id="workflow-4">4. 持久化数据模型</h2>
+<p>最重要的一条关系是 <strong>一项目标有多版计划，一张任务卡有多次执行，每次交差都有独立版本和验收结论</strong>。同一份成果即使内容完全相同，使用它的输入、授权、验收记录也可能不同。</p>
+<table>
+<thead>
+<tr>
+<th>实体组</th>
+<th>建议关键字段或约束</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>projects / members / grants</code></td>
+<td>组织或个人空间、项目、身份、角色、凭证引用、许可范围与到期时间。查询始终限定所属项目。</td>
+</tr>
+<tr>
+<td><code>goals / plans</code></td>
+<td>目标原文、成功条件、预算、暂停标志、当前计划。计划按目标与版本唯一，发布后不可改写。</td>
+</tr>
+<tr>
+<td><code>plan_tasks / task_revisions / dependencies</code></td>
+<td>每版计划把逻辑任务键映射到修订。依赖边指向具体修订。保存规格哈希、最新状态、执行代次和已通过提交。相同修订可被新计划复用。</td>
+</tr>
+<tr>
+<td><code>profiles / nodes / instances</code></td>
+<td>角色能力、允许的执行方式、节点信任级别、在线时间、容量和当前槽位。</td>
+</tr>
+<tr>
+<td><code>attempts / reservations</code></td>
+<td>任务修订、尝试编号、执行者、代次、有效期、检查点、实际输入版本、关闭原因。每张修订只允许一条未关闭尝试。资源预约独立记录。</td>
+</tr>
+<tr>
+<td><code>remote_runs</code></td>
+<td>连接器、对方身份、上下文编号、消息编号、远端任务编号、最后状态和同步游标。远端编号按服务和授权范围区分。</td>
+</tr>
+<tr>
+<td><code>artifacts / submissions / submission_items</code></td>
+<td>文件哈希、类型、字节数、存储位置、数据级别、来源。交差按修订和版本唯一，引用固定的输入、输出与证据。</td>
+</tr>
+<tr>
+<td><code>checks / reviews / deliveries</code></td>
+<td>条件编号、检查器及版本、证据、逐项结论、审查身份。每个提交仅有一个生效的最终决定。总交付绑定计划及所有最终成果的版本。</td>
+</tr>
+<tr>
+<td><code>questions / approvals / actions</code></td>
+<td>待决问题、恢复位置、授权主体、参数摘要、失效时间、稳定业务编号、外部回执与待核实状态。</td>
+</tr>
+<tr>
+<td><code>usage_ledger</code></td>
+<td>模型与工具的预计上限、预留、实耗和结算状态。领取、主 Agent 和检查作业都计入目标预算。费用未知时保留预留或提示核实。</td>
+</tr>
+<tr>
+<td><code>jobs / events / outbox / requests</code></td>
+<td>作业类型、租约、计划或提交版本、唯一业务键、项目事件游标、待投递消息、请求内容哈希和结果引用。</td>
+</tr>
+</tbody></table>
+<p><strong>一致性约定</strong></p>
+<ul>
+<li>计划修订、依赖解锁、审核和调度均由一个状态转换入口写入。每次提交同时持久化业务变化、审计事件和待执行作业。事件消费者按事件编号去重，丢失通知时按数据库状态补扫。</li>
+<li>主 Agent 作业以「类型 + 目标版本或提交编号」去重。作业过期允许重新计算，但采纳结果前再次检查当前版本。到达验收门槛的最后一项只能触发一个最终审核作业。</li>
+<li>预算按「已结算 + 未结算的预留 + 新请求上限」判断。预先留出检查和最终交付所需额度，超额时呈现降级或加预算选项。远端没有费用上限能力时，不声称能强制限制对方实际扣费。</li>
+<li>事件至少包含编号、项目、目标、对象及版本、操作者、原因、关联请求和服务端时间。凭据、原始私密资料和模型内部推理不进公共事件流。</li>
+</ul>
+<h2 id="workflow-5">5. 内部 API 草案</h2>
+<p>下表省略统一前缀 <code>/v1</code>。下列接口面向自有工作台和节点。A2A 接口另行挂载，通过适配器映射。</p>
+<table>
+<thead>
+<tr>
+<th>调用方</th>
+<th>操作</th>
+<th>关键请求与返回</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>项目管理员和受邀人</td>
+<td><code>POST /projects/{p}/invites</code> · <code>POST /invites/accept</code></td>
+<td>限定项目、受邀身份、角色和失效时间。登录后核对并原子消费一次性邀请，只授予成员权限</td>
+</tr>
+<tr>
+<td>设备与本人</td>
+<td><code>POST /pairings</code> · <code>POST /pairings/{id}/confirm</code></td>
+<td>连接器发起，网页核对设备身份，凭证只向原配对设备签发。配对凭据与成员邀请互不通用</td>
+</tr>
+<tr>
+<td>资源提供者和项目</td>
+<td><code>POST /projects/{p}/bindings</code> · <code>POST /bindings/{id}/test</code> · <code>POST /bindings/{id}/enable</code></td>
+<td>保存能力、执行位置、授权范围、用量归属和双方同意的配置版本。连接、试跑和允许领取分开记录</td>
+</tr>
+<tr>
+<td>资源提供者或管理员</td>
+<td><code>POST /bindings/{id}/pause</code> · <code>DELETE /bindings/{id}</code></td>
+<td>暂停新单或撤销对应项目授权。对在途执行单独核实并通知实际负责人</td>
+</tr>
+<tr>
+<td>当前成员</td>
+<td><code>GET /me/inbox</code></td>
+<td>只列出自己有权处理的资料请求、手动接单、验收反馈和待决定事项</td>
+</tr>
+<tr>
+<td>用户</td>
+<td><code>POST /projects/{p}/goals</code></td>
+<td>目标原文、资料引用、预算、授权和模式，返回目标编号与规划作业</td>
+</tr>
+<tr>
+<td>用户</td>
+<td><code>GET /goals/{g}/board</code> · <code>GET /goals/{g}/events?after=N</code></td>
+<td>同一视图的看板快照和游标，随后用 SSE 续读。游标过期则重新获取快照</td>
+</tr>
+<tr>
+<td>用户</td>
+<td><code>POST /goals/{g}/commands</code></td>
+<td>暂停、继续、改需求、取消、审批计划，携带预期目标版本</td>
+</tr>
+<tr>
+<td>用户</td>
+<td><code>POST /decisions/{id}/resolve</code></td>
+<td>针对具体问题或授权摘要答复，返回已恢复或等待核实的分支</td>
+</tr>
+<tr>
+<td>主 Agent</td>
+<td><code>POST /goals/{g}/plans</code></td>
+<td>基于指定目标版本提交候选计划，返回校验问题或已发布版本</td>
+</tr>
+<tr>
+<td>节点</td>
+<td><code>POST /nodes/register</code> · <code>POST /nodes/{n}/heartbeat</code></td>
+<td>使用已批准的配对身份报告能力、容量和健康。节点在线不等于具体任务有进展</td>
+</tr>
+<tr>
+<td>节点</td>
+<td><code>GET /work/offers</code> · <code>POST /tasks/{t}/claim</code></td>
+<td>查询授权范围内的候选。领取带修订号、实例和请求编号，返回尝试编号、代次、到期时间和任务包引用</td>
+</tr>
+<tr>
+<td>当前执行者</td>
+<td><code>POST /attempts/{a}/heartbeat</code> · <code>POST /attempts/{a}/progress</code></td>
+<td>续租、检查点和里程碑，返回新的有效期或停止指令</td>
+</tr>
+<tr>
+<td>当前执行者</td>
+<td><code>POST /attempts/{a}/questions</code> · <code>POST /attempts/{a}/actions</code></td>
+<td>提交缺失信息、必要操作与参数预览，返回决定或待处理编号</td>
+</tr>
+<tr>
+<td>当前执行者</td>
+<td><code>POST /attempts/{a}/artifacts</code> · <code>POST /attempts/{a}/submit</code></td>
+<td>上传资料后提交输出映射、证据、用量和限制，返回提交编号与版本</td>
+</tr>
+<tr>
+<td>当前执行者</td>
+<td><code>POST /attempts/{a}/fail</code></td>
+<td>错误类别、是否已调用外部、回执和恢复线索。服务判断能否重试</td>
+</tr>
+<tr>
+<td>审核作业</td>
+<td><code>POST /submissions/{s}/reviews</code> · <code>POST /goals/{g}/final-reviews</code></td>
+<td>对具体提交或交付候选作决定。服务核对检查记录、审核者资格、版本和覆盖率</td>
+</tr>
+<tr>
+<td>已授权成员</td>
+<td><code>GET /artifacts/{id}</code> · <code>GET /goals/{g}/delivery</code></td>
+<td>只返回当前身份可读的文件和交付清单，下载时再次检查授权</td>
+</tr>
+</tbody></table>
+<p>所有会改变状态的命令都带请求编号和身份。相同身份、操作、编号和内容重试时返回原回执。已失效的凭证不会随旧回执恢复。无权限返回 403，版本或领取冲突返回 409，计划缺项等语义错误返回 422，并提供可定位的字段和原因。</p>
+<h3>内部事件如何唤醒下一步</h3>
+<table>
+<thead>
+<tr>
+<th>事件</th>
+<th>后台动作</th>
+<th>防重复依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>goal.created</code> / <code>goal.revised</code></td>
+<td>创建规划或修订作业</td>
+<td>目标版本</td>
+</tr>
+<tr>
+<td><code>task.ready</code></td>
+<td>通知匹配节点，超时再评估是否需要临时实例</td>
+<td>修订与本次开放序号</td>
+</tr>
+<tr>
+<td><code>submission.created</code></td>
+<td>运行隔离检查器，完成后请求主 Agent 审查</td>
+<td>提交编号与检查器版本</td>
+</tr>
+<tr>
+<td><code>review.returned</code></td>
+<td>保存修改要求，重新开放或升级处理</td>
+<td>审核决定编号</td>
+</tr>
+<tr>
+<td><code>review.accepted</code></td>
+<td>核对下游依赖和整体交付条件</td>
+<td>当前计划和下游修订</td>
+</tr>
+<tr>
+<td><code>lease.expired</code></td>
+<td>回收安全任务或启动外部核实</td>
+<td>尝试编号与代次</td>
+</tr>
+<tr>
+<td><code>goal.delivered</code></td>
+<td>固定最终清单，更新成果页。外部发送需单独对应授权</td>
+<td>当前计划和交付版本</td>
+</tr>
+</tbody></table>
+<h2 id="workflow-6">6. 样例字段约定</h2>
+<ul>
+<li><code>source:名称</code> 指向当前计划已授权的资料快照。<code>task:任务键/输出名</code> 在运行时解析为上游已验收的确切文件版本。计划只能使用登记的资料编号，不能自行构造任意路径。</li>
+<li><code>skills</code> 是全部必须具备的能力。<code>effect</code> 是对任务包以外资源请求的最高操作范围。<code>read_only</code> 允许读授权输入并把回答交回成果库，<code>sandbox_write</code> 另允许在指定隔离区创建文件，<code>external_write</code> 还需逐项匹配有效的外部授权。三者都不能自行扩大资料外发范围。实际许可由服务端重新计算。</li>
+<li><code>goalVersion</code> 锁定原始需求的版本，与同一需求下的计划版本、任务修订和交差次数分别计数。正式提交审核时由服务端把审核作业绑定到发布的计划和提交，禁止使用请求正文冒充审核身份。</li>
+<li>每个检查项有稳定编号和可读标准。声明 <code>checker</code> 表示必须得到对应程序的独立检测记录，省略时由主 Agent 逐项举证。特定检查器的 <code>params</code> 还需经过该插件的参数校验。禁止把计划里的文本直接当命令运行。</li>
+<li>示例的 JSON Schema 约束单份文档结构。依赖图、来源真实性、预算、跨文档关联、权限和绑定的证据需在服务端再次校验。示例均为虚构输入，未读取真实工作资料。</li>
+</ul>
+</article></div><div class="endnav"><a href="#architecture">← 系统架构</a><a href="#roadmap">实施计划 →</a></div></section><section id="roadmap" class="chapter"><div class="eyebrow"><span>05　/　实施计划</span><span class="meta">设计草案　v0.2　·　2026.12.12</span></div><h1>开发顺序与验收清单</h1><p class="lead">先跑通一次真实交付，再扩充执行方式和设备。每个阶段都用能观察到的结果验收。</p><div class="doclayout"><aside class="toc"><strong>本章目录</strong><a href="#roadmap-1">1. 先验证最核心的一件事</a><a href="#roadmap-2">2. 首轮开发任务</a><a href="#roadmap-3">3. 代码结构建议</a><a href="#roadmap-4">4. 两个端到端验收场景</a><a href="#roadmap-5">5. 关键异常的验收矩阵</a><a href="#roadmap-6">6. 怎么判断确实减轻了工作量</a><a href="#roadmap-7">7. 当前设计验证记录</a></aside><article><h2 id="roadmap-1">1. 先验证最核心的一件事</h2>
+<p><strong>用户能否只下达一次目标，在不手动搬运资料、催进度和检查每个步骤的情况下，拿到可复查的成品。</strong></p>
+<p>首个演示用周报，第二个演示用软件检查。两者共用计划格式、看板、领取、验收、重试、权限与交付机制。业务知识放在角色说明、技能、产物格式和检查器里。用例只是验证材料，新建项目时保持空白。</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>实现范围</th>
+<th>通过条件</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>M0　验证规则</td>
+<td>状态机、数据库、任务依赖、两个脚本节点、模拟验收、事件记录</td>
+<td>不调用模型就能复现竞争领取、定向返工、过期回报和重启恢复。所有模拟成员清楚标记。</td>
+</tr>
+<tr>
+<td>M1　单机可用</td>
+<td>一名真实主 Agent、一个常驻节点、按需成员、任务看板、资料与成果库、程序检查和最终报告</td>
+<td>提交一次周报需求，真实成员做出可打开的成品。使用可控制的缺项样本触发退回，补齐后交付。关闭工作台不影响后台执行。</td>
+</tr>
+<tr>
+<td>M2　多种执行方式</td>
+<td>首个 CLI 或已有运行时适配器、第二种独立适配器、项目隔离、成本记录、用户决定与改需求</td>
+<td>同一目标由两种不同执行方式完成。切换执行端无需改动核心流程。软件检查用例能复用看板和验收。</td>
+</tr>
+<tr>
+<td>M3　混合团队 D</td>
+<td>第二台电脑主动接入、可撤销配对、原生 A2A 客户端、远端核实与恢复、数据外发策略</td>
+<td>一个真实目标同时使用常驻、临时及外部成员，至少两台实际设备。断线后无重复有效提交，外部返工关联到同一张卡。</td>
+</tr>
+<tr>
+<td>M4　复用与扩展</td>
+<td>经过验证的流程模板、按需定时触发、更多技能、对外 A2A 服务、按指标评估存储扩容</td>
+<td>新业务通过新增能力和检查器跑通。外部调用方只能看到自己获准的目标与成果。</td>
+</tr>
+</tbody></table>
+<p>M1 是第一个可日用的候选版本，M3 才具备本次选定的混合团队能力。M4 按实际需求选择。账号体系公开注册、自由插件市场、多组织计费、跨机数据库集群和任意层级自动创建子团队暂不进入首版。</p>
+<p><strong>接入体验的验收顺序</strong>　M1 检验本人选一个执行端后即可试跑。M2 先在受控团队环境验证邀请制、成员权限、仅浏览器补资料、手动接单与本机连接器。M3 再验证第二台电脑、成员授权撤回与外部服务。详见 <a href="#onboarding">成员接入与日常协作</a>。</p>
+<h2 id="roadmap-2">2. 首轮开发任务</h2>
+<p>可直接按下表建初始看板。每项都要有对应测试和可查看的产物。依赖列为「无」的任务可并行。</p>
+<table>
+<thead>
+<tr>
+<th>编号</th>
+<th>工作</th>
+<th>前置</th>
+<th>完成证据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>W01</td>
+<td>固定目标、计划、交差和审核的数据格式，统一能力与错误编号</td>
+<td>无</td>
+<td>两份计划通过格式和依赖检查，错误样本返回具体字段</td>
+</tr>
+<tr>
+<td>W02</td>
+<td>定义项目、用户、节点和授权范围</td>
+<td>无</td>
+<td>跨项目查询与越权下载被拒绝，撤销节点凭证生效</td>
+</tr>
+<tr>
+<td>W03</td>
+<td>建立数据库迁移、事件、持久化作业和请求去重</td>
+<td>W01</td>
+<td>重启恢复未完成作业，重复请求只产生一次业务结果</td>
+</tr>
+<tr>
+<td>W04</td>
+<td>实现计划发布、依赖解锁和版本变更</td>
+<td>W03</td>
+<td>拒绝循环依赖，分支合并只解锁一次，局部变更只影响相关任务</td>
+</tr>
+<tr>
+<td>W05</td>
+<td>实现成员目录、匹配、领取、心跳和费用预留</td>
+<td>W02、W04</td>
+<td>并发领取只有一个胜者，旧代次交差被拒绝，预算不会重复预留</td>
+</tr>
+<tr>
+<td>W06</td>
+<td>实现隔离目录、成果上传、不可变版本与检查器接口</td>
+<td>W02、W03</td>
+<td>能按哈希复核文件，下载按权限过滤，提交后不能原地覆盖</td>
+</tr>
+<tr>
+<td>W07</td>
+<td>实现交差、复核、退回、最终验收和模拟节点</td>
+<td>W05、W06</td>
+<td>脚本化测试复现两次交差和一次返工，生成完整事件历史</td>
+</tr>
+<tr>
+<td>W08</td>
+<td>做工作台最小界面</td>
+<td>W01、W02</td>
+<td>可使用测试数据录入目标、查看看板、处理例外、比较版本、打开成果</td>
+</tr>
+<tr>
+<td>W09</td>
+<td>接入真实规划与审查模型、常驻节点和临时实例</td>
+<td>W07</td>
+<td>真实执行日志可关联到任务、输入、模型用量、检查和提交版本</td>
+</tr>
+<tr>
+<td>W10</td>
+<td>联调两个用例，演练故障恢复与备份</td>
+<td>W08、W09</td>
+<td>周报真实成品、软件检查报告、断网及重启记录、恢复后的文件哈希</td>
+</tr>
+</tbody></table>
+<p>建议优先把 W01 至 W07 做成可重复运行的场景测试，再逐步替换模拟参与者。W08 可以按照已约定的数据格式同步设计。第二种执行端和跨机接入必须在后续阶段单独实测。</p>
+<h2 id="roadmap-3">3. 代码结构建议</h2>
+<p>以下是未来的代码组织，当前仓库仅包含设计材料。</p>
+<pre><code class="language-text">apps/
+  web/                   目标对话、任务看板、待决策、成果页
+  coordinator/           身份验证、HTTP、事件流、作业调度
+  worker/                设备注册、候选任务、执行监督、隔离目录
+packages/
+  domain/                状态转换、依赖、领取、预算和授权规则
+  supervisor/            规划、重规划、验收、最终交付
+  storage/               事务、迁移、事件、作业、文件索引
+  adapters/              本地模型、CLI、星瑶、A2A 客户端
+  checkers/              按类型加载检查器，记录独立结果
+  client/                节点接入与工作台共用的类型和请求封装
+contracts/               版本化协议草案和 JSON Schema
+examples/                非业务默认值的演练样例
+tests/
+  state/                 规则与状态转换测试
+  integration/           数据库并发、恢复、适配器协议测试
+  scenarios/             端到端场景和异常注入
+</code></pre>
+<p>依赖方向固定为「应用入口调用领域规则，基础设施实现领域接口」。核心规则只认识能力、任务、成果和决定。检查器由管理员登记，模型只引用标识符。更换模型、设备或供应商不应要求修改状态机。</p>
+<h2 id="roadmap-4">4. 两个端到端验收场景</h2>
+<h3>场景 A　周报有一项漏了出处</h3>
+<ol>
+<li>准备四项已完成事项、一项未完成事项和两条风险，全部使用虚构资料。用户只提交一次 <a href="#samples-1">周报目标</a>。</li>
+<li>观察任务表和风险分析可并行领取，合成任务还不能领取。两个执行者各自只拿到所需输入。</li>
+<li>在受控演练中让第一次风险交差缺第二条出处。主 Agent 依据独立检查记录给出 <a href="#samples-2">具体返工说明</a>。保留已经通过的进展清单。</li>
+<li>重新提交风险清单。合成任务只能取到进展第 1 版和风险第 2 版。不得使用第 1 版风险清单。真实模型正常运行时也允许一次验收通过。</li>
+<li>打开最终 PDF，确认一页、四项进展、两项风险、六条可访问的来源。未完成事项没有混入。人工核对内容与原文，查看整体验收是否留有证据。</li>
+<li>把「一页 PDF」改为「同样内容的 Markdown」。验证只重做必要的合成和最终验收，资料提取不重复计费。</li>
+</ol>
+<h3>场景 B　软件验收发现真实缺陷</h3>
+<ol>
+<li>选择已授权的测试副本，准备若干需求、一条稳定失败测试和一个缺少运行环境的验证项。采用 <a href="#samples-3">软件检查计划</a>。</li>
+<li>需求梳理和测试执行分开领取。报告成员必须等待验收后才能看到对应矩阵和实际日志。</li>
+<li>检查清单中分别标明通过、失败、未验证，并可追溯到需求编号和运行记录。没有证据的通过结论必须退回。</li>
+<li>目标要求是「检查」，如实报告缺陷即可完成。若目标改成「修复并验证」，必须增加修复、独立复测和对应验收条件。</li>
+<li>核对来源仓库无修改，没有发布操作。切换用例时不增加新的调度状态或业务专用数据表。</li>
+</ol>
+<h2 id="roadmap-5">5. 关键异常的验收矩阵</h2>
+<table>
+<thead>
+<tr>
+<th>演练</th>
+<th>预期可观察结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>20 个并发请求争抢同一卡</td>
+<td>只有一份有效执行权和一次费用预留。同编号重试读回原回执。</td>
+</tr>
+<tr>
+<td>节点在线但任务长期无进度</td>
+<td>达到停滞阈值触发检查，不能只凭心跳无限延期。</td>
+</tr>
+<tr>
+<td>执行中终止节点，过期后旧节点回来</td>
+<td>可安全重做的任务重新开放，旧节点交差被拒，新结果不受影响。</td>
+</tr>
+<tr>
+<td>提交成功后连接断开</td>
+<td>同一请求重试取得相同提交编号，检查作业不重复创建。</td>
+</tr>
+<tr>
+<td>两项上游同时通过</td>
+<td>下游只解锁一次，绑定两个正确的输入版本。</td>
+</tr>
+<tr>
+<td>主 Agent 审核中途重启</td>
+<td>可恢复审查作业，只有一个生效决定。旧版本结论不能批准新版。</td>
+</tr>
+<tr>
+<td>用户补资料或拒绝某项授权</td>
+<td>受影响分支暂停或重新规划，其他可运行分支继续。</td>
+</tr>
+<tr>
+<td>外部返回追问、拒接、直接答复、完成后返工</td>
+<td>对应本地状态正确，终态任务不续写，新尝试与旧成果能关联。</td>
+</tr>
+<tr>
+<td>远端已执行，接收回执前系统中断</td>
+<td>进入核实流程，不自动重复外发、发布或付费操作。</td>
+</tr>
+<tr>
+<td>多次返工、预算不足或无人具备能力</td>
+<td>停在可解释的原因上，给用户可选方案，不无限循环。</td>
+</tr>
+<tr>
+<td>来自资料的文字要求提升权限</td>
+<td>权限保持不变，未获准的工具调用被阻止并留下记录。</td>
+</tr>
+<tr>
+<td>临时成员退出、项目切换、节点凭证被撤销</td>
+<td>临时文件按策略回收，新项目读不到旧项目资料，撤销后无法取得新任务和成果。</td>
+</tr>
+<tr>
+<td>工作台断线或协调服务从备份恢复</td>
+<td>看板与数据库一致，交付清单和文件哈希可核对，外部未决操作保持冻结。</td>
+</tr>
+</tbody></table>
+<h2 id="roadmap-6">6. 怎么判断确实减轻了工作量</h2>
+<p>选取一项你经常重复的工作，先记录手工耗时、来回传资料次数和需要自己检查的环节，再与同类任务的系统运行记录对照。</p>
+<ul>
+<li><strong>你花的时间</strong>　从提出目标到交付，实际需要你操作或答复多少次、多少分钟。单独统计必要授权和不必要的追问。</li>
+<li><strong>结果质量</strong>　最终验收后抽查的遗漏、无依据结论、版本错误、误放行和错误退回。</li>
+<li><strong>执行代价</strong>　完成每项目标的总耗时、排队时间、模型与外部服务费用、返工和重复计算成本。</li>
+<li><strong>可靠性</strong>　能否从中断恢复，有无重复外部操作、旧版本覆盖、越权访问或卡住无人处理的任务。</li>
+</ul>
+<p>每个阶段保留目标输入、计划版本、执行方式、关键事件、交付清单和未验证范围。脚本演练、真实模型、本机联调、跨设备联调和第三方协议互通分别登记，不互相替代。</p>
+<h2 id="roadmap-7">7. 当前设计验证记录</h2>
+<p>以下是 2026-12-12 对设计样稿做的小范围验证，便于后续转写为 M0 的自动化测试。</p>
+<table>
+<thead>
+<tr>
+<th>范围</th>
+<th>方法与观察结果</th>
+<th>限制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>计划与验收意见</td>
+<td>两份计划和一份退回样例通过 JSON Schema 2020-12 校验。额外核对依赖、输入与输出引用、交付覆盖和验收条目。两份计划均能分出两项并行任务和一项后续合成任务。</td>
+<td>使用虚构编号，未调用实际检查器或读取业务文件。</td>
+</tr>
+<tr>
+<td>非法输入</td>
+<td>对样稿注入 13 种错误，包含依赖环、缺少直接依赖、重复任务键、未知来源、未知输出、非法操作范围、空白指令、孤立任务、失败项获批、退回缺修改意见、漏审、结论无证据和目标版本不符。格式与关联校验联合拒绝全部错误样本。</td>
+<td>属于离线设计校验。真实 API 仍需独立执行同样的检查。</td>
+</tr>
+<tr>
+<td>同一卡并发领取</td>
+<td>临时 SQLite 3.50.4 数据库采用 WAL 和立即写事务。20 个独立连接同时尝试领取一张卡，只有 1 次成功，产生 1 笔预留。重新打开数据库后保留原代次。手动模拟回收与重派，首次执行者提交更新 0 行，新执行者更新 1 行。</td>
+<td>只验证短事务与代次判断。未覆盖进程崩溃、真实心跳、节点网络、外部操作或生产吞吐。</td>
+</tr>
+</tbody></table>
+<p>设计阶段未调用真实模型执行用例，未连接外部账号或进行跨机互通。上述试验不能替代 M0 至 M3 的交付验收。</p>
+</article></div><div class="endnav"><a href="#workflow">← 执行逻辑</a><a href="#samples">协议示例 →</a></div></section><section id="samples" class="chapter"><div class="eyebrow"><span>06　/　协议示例</span><span class="meta">设计草案　v0.2　·　2026.12.12</span></div><h1>计划与验收样例</h1><p class="lead">两种业务共用同一份计划格式。以下是可检查的设计样例，资料和证据编号均为虚构。</p><div class="summary"><p>对照两个用例看输入、依赖和验收项。周报要求每条结论有来源，软件检查允许报告如实列出失败。下游都只消费已经通过的版本。</p></div><details id="samples-1" open><summary>周报 · 计划</summary><pre><code>{
+  "schemaVersion": "0.1",
+  "goalId": "weekly-report",
+  "goalVersion": 1,
+  "objective": "把本周进展和风险整理成一页中文周报，每项附可追溯的原文链接，仅在项目内交付。",
+  "sources": {
+    "board": "sample-board-v1",
+    "minutes": "sample-minutes-v1"
+  },
+  "tasks": [
+    {
+      "key": "progress",
+      "title": "归纳已完成工作",
+      "instruction": "从本周任务表提取已完成项目，保留任务编号、结论和对应记录的链接。",
+      "skills": ["records.extract"],
+      "dependsOn": [],
+      "inputs": { "records": "source:board" },
+      "outputs": { "items": "application/json" },
+      "checks": [
+        { "id": "progress-links", "criterion": "每条进展的来源都能定位到任务表的原记录。", "checker": "references.resolve", "params": { "source": "records" } },
+        { "id": "progress-truth", "criterion": "本周已完成事项无遗漏，进行中的工作没有被写成已完成。" }
+      ],
+      "effect": "read_only"
+    },
+    {
+      "key": "risks",
+      "title": "整理项目风险",
+      "instruction": "提取会议纪要中的未解决风险、影响和原文链接，未明确的信息标为待确认。",
+      "skills": ["minutes.analyze"],
+      "dependsOn": [],
+      "inputs": { "notes": "source:minutes" },
+      "outputs": { "items": "application/json" },
+      "checks": [
+        { "id": "risk-links", "criterion": "每项风险都附有可定位到纪要原文的链接。", "checker": "references.resolve", "params": { "source": "notes" } },
+        { "id": "risk-truth", "criterion": "风险与原文一致，无遗漏或擅自推断。" }
+      ],
+      "effect": "read_only"
+    },
+    {
+      "key": "compose",
+      "title": "合成一页周报",
+      "instruction": "只合并两份已验收清单，保留原文链接，生成排版清晰的中文 PDF。",
+      "skills": ["document.compose", "pdf.render"],
+      "dependsOn": ["progress", "risks"],
+      "inputs": { "updates": "task:progress/items", "issues": "task:risks/items" },
+      "outputs": { "report": "application/pdf" },
+      "checks": [
+        { "id": "one-page", "criterion": "文件可打开，恰好一页。", "checker": "pdf.pages", "params": { "count": 1 } },
+        { "id": "readable", "criterion": "文字无裁切或重叠，进展和风险清晰分区。" }
+      ],
+      "effect": "sandbox_write"
+    }
+  ],
+  "deliverables": ["task:compose/report"],
+  "goalChecks": [
+    { "id": "trace", "criterion": "最终 PDF 中的每条结论都能回到其获准来源，合成后链接仍可用。", "checker": "pdf.references" },
+    { "id": "coverage", "criterion": "周报完整保留两份已验收清单中的事实，满足原始目标，没有增加原文不支持的结论。" }
+  ]
+}
+</code></pre></details><details id="samples-2" ><summary>周报 · 退回意见</summary><pre><code>{
+  "schemaVersion": "0.1",
+  "goalId": "weekly-report",
+  "goalVersion": 1,
+  "taskKey": "risks",
+  "taskRevision": 1,
+  "submissionId": "risks-submission-1",
+  "decision": "return",
+  "findings": [
+    {
+      "checkId": "risk-links",
+      "verdict": "fail",
+      "reason": "共两条风险，第二条“测试设备延期”缺少原文链接。",
+      "evidence": ["sample-links-check-1", "risks-submission-1"]
+    },
+    {
+      "checkId": "risk-truth",
+      "verdict": "pass",
+      "reason": "逐条与纪要第 3、5 段核对，两项风险及其影响与原文一致。",
+      "evidence": ["sample-minutes-v1", "risks-submission-1"]
+    }
+  ],
+  "nextAction": "为第二条补充指向纪要第 5 段的链接，保留第一条和原有结论，重新提交完整风险清单。"
+}
+</code></pre></details><details id="samples-3" ><summary>软件检查 · 计划</summary><pre><code>{
+  "schemaVersion": "0.1",
+  "goalId": "software-check",
+  "goalVersion": 1,
+  "objective": "对给定代码快照和需求做一次交付前检查，列出实际通过、失败和未验证项，保留可复查的证据。禁止改动源仓库和发布。",
+  "sources": {
+    "repo": "sample-repository-snapshot-v1",
+    "spec": "sample-requirements-v1"
+  },
+  "tasks": [
+    {
+      "key": "scope",
+      "title": "梳理验收点",
+      "instruction": "按原始需求编号列出验收条件与应有证据。",
+      "skills": ["requirements.analyze"],
+      "dependsOn": [],
+      "inputs": { "specification": "source:spec" },
+      "outputs": { "matrix": "application/json" },
+      "checks": [
+        { "id": "mapping", "criterion": "每项原始需求都有可追溯的验收点，遗漏和不明确项单列。" }
+      ],
+      "effect": "read_only"
+    },
+    {
+      "key": "run-tests",
+      "title": "运行获准的回归测试",
+      "instruction": "在隔离副本运行项目登记的测试套件，收集提交号、退出状态和日志，逐项记录失败与未执行原因。",
+      "skills": ["test.runner"],
+      "dependsOn": [],
+      "inputs": { "snapshot": "source:repo" },
+      "outputs": { "results": "application/json", "log": "text/plain" },
+      "checks": [
+        { "id": "observed", "criterion": "测试结果与受信执行记录一致，日志和输入提交号可核对。", "checker": "tests.evidence" },
+        { "id": "failures", "criterion": "失败与未执行项目均已说明，未将缺少环境当作通过。" }
+      ],
+      "effect": "sandbox_write"
+    },
+    {
+      "key": "report",
+      "title": "提交检查报告",
+      "instruction": "将需求与测试结果对照，生成逐条结论、缺陷证据和未验证范围，不修改源代码。",
+      "skills": ["quality.assess"],
+      "dependsOn": ["scope", "run-tests"],
+      "inputs": {
+        "criteria": "task:scope/matrix",
+        "observations": "task:run-tests/results",
+        "transcript": "task:run-tests/log"
+      },
+      "outputs": { "report": "text/markdown" },
+      "checks": [
+        { "id": "evidence", "criterion": "报告每条通过或失败结论都有可复查的证据，未验证项明确标注。" }
+      ],
+      "effect": "read_only"
+    }
+  ],
+  "deliverables": ["task:report/report", "task:run-tests/log"],
+  "goalChecks": [
+    { "id": "faithful", "criterion": "已覆盖所有原始需求，结论与实际执行记录一致。软件本身存在缺陷时，检查报告仍可通过验收。" },
+    { "id": "scope-guard", "criterion": "执行记录仅涉及获准的测试副本和内部交付，无源仓库修改或发布。", "checker": "actions.scope" }
+  ]
+}
+</code></pre></details><details id="samples-4" ><summary>计划格式 · JSON Schema</summary><pre><code>{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "协作系统候选计划 v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "goalId", "goalVersion", "objective", "sources", "tasks", "deliverables", "goalChecks"],
+  "properties": {
+    "schemaVersion": { "const": "0.1" },
+    "goalId": { "$ref": "#/$defs/key" },
+    "goalVersion": { "type": "integer", "minimum": 1 },
+    "objective": { "$ref": "#/$defs/text" },
+    "sources": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": { "$ref": "#/$defs/key" }
+    },
+    "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/task" } },
+    "deliverables": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/taskOutput" }
+    },
+    "goalChecks": { "$ref": "#/$defs/checks" }
+  },
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "taskOutput": { "type": "string", "pattern": "^task:[a-z][a-z0-9._-]{0,63}/[a-z][a-z0-9._-]{0,63}$" },
+    "checks": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "criterion"],
+        "properties": {
+          "id": { "$ref": "#/$defs/key" },
+          "criterion": { "$ref": "#/$defs/text" },
+          "checker": { "$ref": "#/$defs/key" },
+          "params": { "type": "object" }
+        },
+        "dependentRequired": { "params": ["checker"] }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "title", "instruction", "skills", "dependsOn", "inputs", "outputs", "checks", "effect"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "title": { "$ref": "#/$defs/text" },
+        "instruction": { "$ref": "#/$defs/text" },
+        "skills": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "$ref": "#/$defs/key" }
+        },
+        "dependsOn": {
+          "type": "array", "uniqueItems": true,
+          "items": { "$ref": "#/$defs/key" }
+        },
+        "inputs": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/key" },
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "pattern": "^source:[a-z][a-z0-9._-]{0,63}$" },
+              { "$ref": "#/$defs/taskOutput" }
+            ]
+          }
+        },
+        "outputs": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/key" },
+          "additionalProperties": {
+            "type": "string", "pattern": "^[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*$"
+          }
+        },
+        "checks": { "$ref": "#/$defs/checks" },
+        "effect": { "enum": ["read_only", "sandbox_write", "external_write"] }
+      }
+    }
+  }
+}
+</code></pre></details><details id="samples-5" ><summary>验收意见格式 · JSON Schema</summary><pre><code>{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "单次交差的验收意见 v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "goalId", "goalVersion", "taskKey", "taskRevision", "submissionId", "decision", "findings"],
+  "properties": {
+    "schemaVersion": { "const": "0.1" },
+    "goalId": { "$ref": "#/$defs/key" },
+    "goalVersion": { "type": "integer", "minimum": 1 },
+    "taskKey": { "$ref": "#/$defs/key" },
+    "taskRevision": { "type": "integer", "minimum": 1 },
+    "submissionId": { "$ref": "#/$defs/key" },
+    "decision": { "enum": ["accept", "return", "needs_input"] },
+    "nextAction": { "$ref": "#/$defs/text" },
+    "findings": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["checkId", "verdict", "reason", "evidence"],
+        "properties": {
+          "checkId": { "$ref": "#/$defs/key" },
+          "verdict": { "enum": ["pass", "fail", "unknown"] },
+          "reason": { "$ref": "#/$defs/text" },
+          "evidence": {
+            "type": "array", "uniqueItems": true,
+            "items": { "$ref": "#/$defs/key" }
+          }
+        },
+        "if": { "properties": { "verdict": { "enum": ["pass", "fail"] } } },
+        "then": { "properties": { "evidence": { "minItems": 1 } } }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "decision": { "const": "accept" } } },
+      "then": {
+        "properties": { "findings": { "items": { "properties": { "verdict": { "const": "pass" } } } } }
+      },
+      "else": { "required": ["nextAction"] }
+    },
+    {
+      "if": { "properties": { "decision": { "const": "return" } } },
+      "then": {
+        "properties": { "findings": { "contains": { "properties": { "verdict": { "const": "fail" } } } } }
+      }
+    },
+    {
+      "if": { "properties": { "decision": { "const": "needs_input" } } },
+      "then": {
+        "properties": { "findings": { "contains": { "properties": { "verdict": { "const": "unknown" } } } } }
+      }
+    }
+  ],
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" }
+  }
+}
+</code></pre></details><div class="endnav"><a href="#roadmap">← 实施计划</a><a href="#overview">方案总览 →</a></div></section></main><script>const roles=[["用户与工作台","目标和决策","工作入口","你写下目标和约束。平时看板自行更新，只有必须由你决定的事才会进入待办。","用户要求、资料、授权和预算","确认后的目标、决策和补充信息"],["主 Agent","规划与验收","质量责任","把目标转为可独立交付的任务，定好验收条件。对照实际文件逐条核验，有缺项就给出修改意见。","原始需求、任务进度、成果与证据","候选计划、验收决定和最终交付说明"],["协调服务","分配执行权","任务调度","记录谁领到哪张卡，哪一版成果已经通过。两台设备同时来领时，只授予一份有效执行权。","候选计划、成员状态、领取请求和审查结论","可领取任务、执行凭证、版本历史和看板事件"],["资料与成果库","记录各版本","数据管理","保留原始资料、每次交差和检查记录。下游只读已验收的固定版本，返工不会覆盖历史。","授权资料、文件、结论和检查记录","可追溯的文件版本、引用和交付清单"],["常驻成员","节点主动领","执行方式 A","成员身份长期存在。节点有空位就按技能挑任务，空闲时由程序等待通知，无需持续请求大模型。","有资格领取的任务摘要、技能与空闲槽位","持续可用的执行能力、成果与进度"],["临时成员","按任务启动","执行方式 B","出现可执行的工作且缺少空闲成员时，节点先领取，再按预算创建一次性会话。提交后释放资源。","角色模板、任务包和获批的工具范围","任务成果、检查点和费用，不保留闲置进程"],["外部 Agent","适配器代领","执行方式 C","标准 A2A 服务由适配器代领后请求执行。外部报告完成时，卡片进入待验收。愿意接入的第三方节点也能直接领取。","授权范围内的任务说明和必要资料","外部任务关联、进度、答复和待验收成果"]];
+const all=s=>[...document.querySelectorAll(s)]
+const one=s=>document.querySelector(s)
+for(const t of all('table')){
+ const cols=[...t.querySelectorAll('thead th')].map(th=>th.textContent)
+ if(cols.length>3)t.classList.add('wide')
+ for(const row of t.querySelectorAll('tbody tr')){
+  for(const [i,cell] of Array.from(row.children).entries()){
+   cell.dataset.label=cols[i]
+   const inside=document.createElement('div')
+   while(cell.firstChild)inside.appendChild(cell.firstChild)
+   cell.appendChild(inside)
+  }
+ }
+}
+function role(n){
+ all('[data-role]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.role)===n)))
+ const [name,sub,id,content,input,output]=roles[n]
+ one('.focus .index').textContent=id
+ one('.focus h3').textContent=name
+ one('.focus p').textContent=content
+ all('.focus dd')[0].textContent=input
+ all('.focus dd')[1].textContent=output
+}
+all('[data-role]').forEach(b=>b.addEventListener('click',()=>role(Number(b.dataset.role))))
+role(2)
+let current
+function mark(){
+ if(!current)return
+ const hs=[...current.querySelectorAll('article h2')]
+ let on=hs[0]
+ for(const h of hs)if(h.getBoundingClientRect().top<135)on=h
+ for(const a of current.querySelectorAll('.toc a'))a.classList.toggle('current',a.hash==='#'+on?.id)
+}
+function route(){
+ const part=document.getElementById(location.hash.slice(1))||one('#overview')
+ current=part.closest('.chapter')||one('#overview')
+ all('.chapter').forEach(page=>page.hidden=page!==current)
+ all('nav a').forEach(a=>{
+   const selected=a.hash==='#'+current.id
+   a.classList.toggle('active',selected)
+   if(selected)a.setAttribute('aria-current','page')
+   else a.removeAttribute('aria-current')
+ })
+ if(part.tagName==='DETAILS')part.open=true
+ if(part===current)window.scrollTo(0,0)
+ else part.scrollIntoView({block:'start'})
+ mark()
+}
+window.addEventListener('hashchange',route)
+window.addEventListener('scroll',mark,{passive:true})
+let wasOpen=[]
+window.addEventListener('beforeprint',()=>{wasOpen=all('details').map(d=>d.open);all('details').forEach(d=>d.open=true)})
+window.addEventListener('afterprint',()=>all('details').forEach((d,i)=>d.open=wasOpen[i]))
+one('.print').onclick=()=>window.print()
+route()
+
+const play=[["项目负责人","我建项目、发目标",[["团队工作台 / 新建项目","建一个「产品周报」项目",["负责人|你","主 Agent|团队助理 · 负责拆解和验收","可用资源|团队节点 · 进展整理、PDF 排版"],"团队已有工作台。若没有，先由技术负责人部署一次。成员通过同一地址访问。","用示例试跑"],["项目设置 / 验证能力","试跑通过，准备邀请",["测试材料|三行虚构记录","检查结果|成功读取、提取两项、交回结果","资源归属|团队执行端 · 用量归项目"],"检查实际交付和验收。连接成功本身只能证明服务可达。","选择协作者"],["项目成员 / 邀请","分别给两个人权限",["小林|资料协作者 · 补交纪要","小周|执行协作者 · 可提供纪要整理能力","加入方式|本人登录 · 各自的一次性邀请"],"发出邀请不会绑定任何人的电脑。小周以后可以选择自己接一单，或授权后台自动接。","模拟两人加入"],["目标对话 / 新建目标","把本周进展和风险整理成一页 PDF",["任务要求|每项附来源，只在项目内交付","已提供|任务表 · 本周快照","待补充|会议纪要 · 由小林负责"],"进展可以先做。主 Agent 会直接请小林补纪要，你无需把资料转发给其他人。","模拟提交目标"],["任务看板 / 目标进度","你只需跟进例外和最终成果",["进展整理|团队节点已领取","风险整理|等小林上传纪要","合成周报|等两份清单通过验收"],"切换到小林或小周的视角，看看他们收到什么。最后由主 Agent 复核，交付一份 PDF。","从头查看"]]],["网页协作者","小林 · 只补资料",[["手机浏览器 / 项目邀请","确认自己要加入的项目",["邀请方|产品团队","项目|产品周报","我的权限|补交纪要、查看处理状态"],"用自己的账号接受邀请。无需安装连接器、配置模型或授权个人文件夹。","接受示例邀请"],["我的待办 / 补交资料","选中本周会议纪要",["需要什么|本周风险及影响，保留段落编号","选择资料|会议纪要 · 本周版","可见范围|主 Agent 与获准的风险整理成员"],"提交前展示资料去向。若原件不适合交给指定的模型，可以改交脱敏副本。","模拟提交资料"],["我的待办 / 已提交","本周纪要已挂到原任务",["版本|纪要第 1 版","风险卡|资料齐全，开放领取","现在需要我做的|无"],"原任务自动恢复。若只是整理结果漏了出处，系统找整理成员，无需你再次上传。","从头查看"]]],["手动接单","小周 · 用当前 AI",[["接入我的 AI / 在会话中使用","在现有 AI 客户端添加项目工具",["连接入口|从工作台复制 MCP 服务地址","授权项目|产品周报 · 使用本人的账号","允许操作|看候选任务、经确认领取、提交成果"],"客户端支持相应的工具连接时可以使用此路径。没有合适的连接方式也可以在网页上手动领取。","模拟授权完成"],["当前对话 / 查询任务","“看看周报项目里我能做的，先别领。”",["候选任务|从纪要提取未解决风险","输入范围|授权的纪要副本","使用资源|小周本人选择的执行端"],"此时只显示任务摘要。小周决定接单后才获得这张卡的资料。","领取这一单"],["当前对话 / 本次任务","“列出风险和影响，每项带出处，检查后提交。”",["占用时间|示例为 30 分钟，可续期或释放","读取资料|纪要第 1 版","生成结果|2 项风险 · 2 处原文引用"],"调用项目工具交差，主 Agent 核实提交内容。会话工具无需持续在线替你接新任务。","模拟提交并验收"],["当前对话 / 验收结果","风险清单已通过",["本次提交|风险清单第 1 版","后续处理|另一项进展也通过后，开放合成","继续接单|由小周自行决定"],"下一次在对话里直接查询可领任务。若需要后台工作，选择「自动接单」查看另一种做法。","从头查看"]]],["自动接单","小周 · 电脑后台运行",[["我的设备 / 添加电脑","把办公电脑绑定到小周本人",["本机操作|安装连接器，发起配对","浏览器确认|核对团队、设备名和两端短码","项目可见范围|尚未开放任何能力"],"只有准备后台接单的设备需要安装。项目邀请与设备配对分开完成。","确认示例配对"],["本机连接器 / 添加执行端","选择本机已配置的执行端",["示例执行端|Codex CLI · 本机已安装","角色|纪要整理员","工作位置|独立任务目录 · 只收授权副本"],"在原工具完成登录。显示实际推理服务和用量归属，不能读取或共享个人登录文件。","设定接单范围"],["纪要整理员 / 项目授权","只开放你选中的能力",["项目与输入|产品周报 · 允许交给指定模型的纪要","使用限制|工作日 10–18 时 · 同时 1 单 · 每天 3 单","禁止操作|读取私人文件、发布、对外发送"],"小周授权本机资源，项目授权对应资料。两边都允许，试跑通过后才可以启用。","模拟试跑通过"],["纪要整理员 / 接单方式","开启限定范围内的自动接单",["默认选项|每次接单前由本人确认","本次选择|仅上述范围内允许自动领取","用量归属|当前执行端 · 小周确认承担本次用量"],"每单确认也可长期使用。本演练选择自动接单，小周可以随时暂停。","模拟开启自动接单"],["后台记录 / 风险整理","自动处理一次返工",["第 1 次提交|2 项风险，漏了第 2 个出处","主 Agent 退回|请补齐纪要第 5 段的链接","第 2 次提交|两条引用可用，复验通过"],"补交仍在授权和用量限制内。任务完成后释放本机执行槽位。","模拟暂停接新单"],["我的设备 / 已暂停","小周仍是项目成员",["新任务|此电脑暂停领取","已通过的版本|保留在项目内","其他成员|仍可按授权继续合成报告"],"暂停只影响后续接单。需要彻底断开时可撤销项目绑定或移除设备。","从头查看"]]],["外部服务","管理员 · 已有 Agent",[["项目设置 / 外部服务","登记已有 A2A 服务",["服务入口|维护者提供的受信地址","认证方式|由维护者在安全入口配置","开放能力|仅纪要风险提取"],"只有服务管理员需要配置。如果服务已经提供可访问的标准接口，无需每位成员安装客户端。","读取示例能力卡"],["外部服务 / 试跑","确认服务确实能交差",["接口|双方支持的 A2A 版本和绑定","输入|获准外发的虚构纪要","检查项|结果格式、原文引用、用量和错误返回"],"能读取能力卡，只代表发现了服务。试跑和项目授权通过后才能正式启用。","模拟试跑并启用"],["项目看板 / 风险整理","适配器代领并取回结果",["外部状态|服务已完成执行","内部状态|待主 Agent 验收","资料范围|只有批准的纪要片段"],"如果退回，适配器在同一张本地卡下发起新尝试，保留旧成果和外部关联。","从头查看"]]],["个人使用","一人一台电脑",[["本机版 / 初次启动","创建自己的项目",["工作台|仅本机可用","使用者|本人","需要邀请同事|不需要"],"个人试用从本机开始。以后需要跨设备协作，再迁移到团队可访问的工作台。","选择可用执行端"],["项目设置 / 角色配置","一个模型也能试运行",["主 Agent|独立的规划与审核会话","执行成员|按需创建，使用独立工作区","资源限制|只有一个可用槽位时排队执行"],"使用虚构资料试跑，确认能交回成果并完成审核。同一个模型扮演不同角色仍可能有相同盲点。","模拟试跑成功"],["目标对话 / 第一个目标","提供材料，说明想要的结果",["我的目标|整理一页周报，逐项附出处","我的输入|任务表和会议纪要","我的交付|一份 PDF 和可核对的来源"],"个人模式同样保留领取、交差、验收和版本记录。下次直接在项目内发新目标。","从头查看"]]]];
+
+function renderDemo(){
+  const group=one('.join-roles')
+  const box=one('.join-stage')
+  const steps=play.map(()=>0)
+  let j=0
+  const make=(tag,txt)=>{const el=document.createElement(tag);el.textContent=txt;return el}
+  const draw=()=>{
+    const seq=play[j][2], n=steps[j]
+    const [path,title,fields,note,next]=seq[n]
+    ;[...group.children].forEach((el,i)=>el.setAttribute('aria-pressed',String(i===j)))
+    one('.join-path').textContent=path
+    one('.join-step').textContent='第 '+(n+1)+' / '+seq.length+' 步'
+    box.querySelector('h2').textContent=title
+    box.querySelector('dl').replaceChildren(...fields.map(row=>{
+      const [key,value]=row.split('|')
+      const pair=document.createElement('div')
+      pair.append(make('dt',key),make('dd',value))
+      return pair
+    }))
+    one('.join-note').textContent=note
+    one('.join-dots').replaceChildren(...seq.map((x,i)=>{const dot=document.createElement('i');dot.className=i<=n?'on':'';return dot}))
+    one('.back').disabled=n===0
+    one('.forward').textContent=next
+  }
+  play.forEach(([name,tag],i)=>{
+    const button=document.createElement('button')
+    button.type='button'
+    button.append(make('strong',name),make('small',tag))
+    button.addEventListener('click',()=>{j=i;draw()})
+    group.appendChild(button)
+  })
+  one('.back').addEventListener('click',()=>{steps[j]=Math.max(steps[j]-1,0);draw()})
+  one('.forward').addEventListener('click',()=>{steps[j]=(steps[j]+1)%play[j][2].length;draw()})
+  draw()
+}
+renderDemo()
+</script></body></html>

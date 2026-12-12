@@ -1,0 +1,263 @@
+'use strict'
+const $=s=>document.querySelector(s)
+const icon=name=>`<i data-lucide="${name}" aria-hidden="true"></i>`
+const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
+const initials={codex:'Codex',claude:'Claude Code'}
+const pages={board:['columns-3','任务看板'],files:['folder-open','成果库'],connect:['cable','本机连接']}
+const stage={ready:'待领取',blocked:'等前置',running:'执行中',in_review:'待验收',accepted:'已通过',failed:'需处理',cancelled:'已取消'}
+const phase={active:'执行中',planning:'拆解中',delivered:'已交付',cancelled:'已取消',paused:'已暂停',failed:'需处理'}
+const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false})
+const date=t=>new Date(t).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})+' '+time(t).slice(0,5)
+const duration=t=>t<60000?Math.max(1,Math.round(t/1000))+' 秒':Math.floor(t/60000)+' 分 '+Math.floor(t%60000/1000)+' 秒'
+const ticks=()=>lucide.createIcons({attrs:{width:17,height:17,'stroke-width':1.8}})
+const logo=engine=>`<span class="avatar ${engine}">${icon(engine==='claude'?'asterisk':'terminal')}</span>`
+const state=g=>g.phase==='cancelled'?'cancelled':g.failed||g.jobs?.some(j=>j.state==='failed')?'failed':g.paused?'paused':g.phase
+const tag=(key,label)=>`<span class="tag ${key}"><b></b>${esc(label)}</span>`
+const download=(id,file,label,cls='button')=>`<a class="${cls}" download href="/api/goals/${id}/download/${file}">${icon('download')}${label}</a>`
+const btn=(doit,label,ic,cls='button')=>`<button class="${cls}" data-do="${doit}">${ic?icon(ic):''}${label}</button>`
+const empty=(ic,t,sub,act='')=>`<div class="empty"><span class="emptyIcon">${icon(ic)}</span><h2>${t}</h2><p>${sub}</p>${act}</div>`
+let goal,ids=[],clients=[],token,sample,view='board',tab='overview',selection,version,seq=0,toastTimer,formId
+const showToast=text=>{
+  $('#toast').textContent=text;$('#toast').hidden=false
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,3600)
+}
+async function api(path,data){
+  const res=await fetch('/api/'+path,data?{method:'POST',headers:{'Content-Type':'application/json','X-A2A-Token':token},body:JSON.stringify(data)}:{})
+  const obj=await res.json()
+  if(!res.ok)throw Error(obj.error||'操作失败')
+  return obj
+}
+function markdown(text){
+  const format=t=>esc(t).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>').replace(/\[([a-zA-Z]\d+)\]/g,'<span class="ref">[$1]</span>')
+  return text.split(/\r?\n/).map(l=>{
+    if(/^#{1,6} /.test(l))return '<h4>'+format(l.replace(/^#+ /,''))+'</h4>'
+    if(/^[-*] /.test(l))return '<div class="bullet">'+format(l.slice(2))+'</div>'
+    return l?'<div>'+format(l)+'</div>':''
+  }).join('')
+}
+function nav(){
+  $('#nav').innerHTML=Object.entries(pages).map(([k,[ic,t]])=>btn(k,t,ic,'navlink '+(view===k?'selected':''))).join('')
+  $('#recent').innerHTML=ids.slice(0,18).map(item=>`<button data-goal="${item.id}" class="recent ${view==='board'&&item.id===goal?.id?'chosen':''}">${tag(state(item),'')}<span>${esc(item.title)}</span></button>`).join('')||'<small>还没有目标</small>'
+  $('#clients').innerHTML=clients.map(c=>`<button class="person" data-do="connect">${logo(c.engine)}<span>${initials[c.engine]}</span><small class="${c.ready?'ok':'warn'}">${c.ready?'已登录':esc(c.status)}</small></button>`).join('')||'<small>检测客户端中…</small>'
+  $('#location').textContent=pages[view][1]
+}
+function labelOf(g,c){
+  const last=g.jobs.filter(j=>j.kind==='work'&&j.key===c.spec.key&&j.engine).at(-1)
+  return last?`<span class="by">${logo(last.engine)}${esc(last.owner)}</span>`:'<small>等待领取</small>'
+}
+function taskLine(g,c,n){
+  const status=c.state,latest=c.submissions.at(-1)
+  return `<button class="taskLine" data-key="${c.spec.key}">
+    <span class="num ${status}">${status==='accepted'?icon('check'):String(n+1).padStart(2,'0')}</span>
+    <span class="taskTitle">${esc(c.spec.title)}${latest?'<small>v'+latest.version+'</small>':''}</span>
+    ${labelOf(g,c)}${tag(status,stage[status])}${icon('chevron-right')}</button>`
+}
+function activity(g,full){
+  const events=g.events.slice().reverse()
+  return `<div class="flow ${full?'full':''}">${events.slice(0,full?events.length:7).map(e=>{
+    const cls=/通过|交付/.test(e.text)?'good':/退回|失败|中断/.test(e.text)?'bad':''
+    return `<div class="event ${cls}"><div class="row"><strong>${esc(e.actor)}</strong><time>${time(e.time)}</time></div><div>${esc(e.text)}</div></div>`
+  }).join('')}</div>`
+}
+function overview(g){
+  const pass=g.cards.filter(c=>c.state==='accepted').length,final=g.cards.find(c=>c.spec.key===g.finalKey)
+  const live=g.jobs.filter(j=>j.state==='running')
+  return `<div class="overview">
+  <div class="leftcol">
+    <section class="panel">
+      <div class="row panelhead"><h2>任务进度</h2><span class="mini">已验收 <b>${pass}</b> / ${g.cards.length}</span></div>
+      <div class="progress">${g.cards.map(c=>'<span class="'+c.state+'"></span>').join('')}</div>
+      ${g.cards.map((c,i)=>taskLine(g,c,i)).join('')||'<div class="waiting">'+icon('workflow')+(g.phase==='cancelled'?'已取消规划':g.paused?'已暂停新的拆解请求':live.length?'主 Agent 正在读取目标，拟定任务和验收条件…':'等待主 Agent 制定计划')+'</div>'}
+    </section>
+    ${g.phase==='delivered'?`<section class="panel filecard">
+      <div class="row panelhead"><h2>${icon('file-text')}交付成果</h2><button class="link" data-key="${g.finalKey}">查看验收${icon('arrow-up-right')}</button></div>
+      <div class="document">${markdown(final.submissions.at(-1).content)}</div>
+      <div class="row finalfoot"><span>delivery.md</span>${btn('copy','复制正文','copy','link')}</div>
+    </section>`:`<section class="panel"><div class="row panelhead"><h2>原始资料</h2>${btn('source','查看全部','arrow-up-right','link')}</div><div class="sourceExcerpt">${esc(g.source.slice(0,350))||'本次未附加资料'}</div></section>`}
+  </div>
+  <section class="panel activity"><div class="row panelhead"><h2>执行动态</h2>${btn('history','全部记录','arrow-right','link')}</div>${activity(g,false)}</section>
+  </div>`
+}
+function kanban(g){
+  if(!g.cards.length)return overview(g)
+  const cols=[['待处理',['ready','blocked','failed','cancelled']],['执行中',['running']],['待验收',['in_review']],['已通过',['accepted']]]
+  return `<div class="kanban">${cols.map(([name,statuses])=>{
+    const col=g.cards.filter(c=>statuses.includes(c.state))
+    return `<section class="lane"><h3>${tag(statuses[0],name)}<small>${col.length}</small></h3>
+      ${col.map(c=>`<button class="ticket" data-key="${c.spec.key}">
+      <div class="row"><small>任务 ${g.cards.indexOf(c)+1}</small>${tag(c.state,stage[c.state])}</div>
+      <strong>${esc(c.spec.title)}</strong><p>${esc(c.spec.instruction)}</p>
+      ${c.spec.dependsOn.length?'<small>前置任务 · '+c.spec.dependsOn.map(k=>g.cards.findIndex(p=>p.spec.key===k)+1).join('、')+'</small>':''}
+      <div class="row">${labelOf(g,c)}${icon('chevron-right')}</div></button>`).join('')||'<div class="laneempty">暂无任务</div>'}
+    </section>`
+  }).join('')}</div>`
+}
+function history(g){
+  const jobs=g.jobs.filter(j=>j.started)
+  const evidence=g.proof?`<div class="row proof ${g.proof.verified?'hint':'warning'}"><span>运行核对 · ${g.proof.acceptedWorkerEngines.map(k=>initials[k]).join('、')} 实际交差 · ${g.proof.recordedSessions} 个会话 · ${g.proof.checksWithQuotes} 条验收引用 ${g.proof.verified?'已核对':'，部分记录需要确认'}</span>${download(g.id,'verification.json','核对报告','link')}</div>`:''
+  return evidence+`<div class="overview"><section class="panel">
+    <div class="row panelhead"><h2>操作记录</h2>${download(g.id,'record.json','下载记录','link')}</div>${activity(g,true)}</section>
+    <section class="panel calls"><div class="panelhead"><h2>执行会话</h2></div>
+    ${jobs.map(j=>`<div class="call"><div class="row">${esc(j.owner)}<small>${({plan:'拆解',work:'执行',review:'验收'})[j.kind]}</small></div>
+    <div>${esc(g.cards.find(c=>c.spec.key===j.key)?.spec.title||'制定计划')} · v${j.revision}</div>
+    ${j.replies.map(r=>`<small>${r.elapsed/1000} s　${esc(r.session?.slice(0,8)||'未提供会话号')}${r.model?' · '+esc(r.model):''}</small>`).join('')||'<small>'+esc(j.error||(j.state==='running'?'正在运行':'已停止'))+'</small>'}</div>`).join('')}
+    </section></div>`
+}
+function source(g){
+  return `<section class="panel"><div class="row panelhead"><h2>任务目标</h2>${g.plan?download(g.id,'plan.json','下载计划','link'):''}</div><p class="raw">${esc(g.objective)}</p>
+  <h3>参考资料</h3><p class="raw">${esc(g.source||'未附加资料')}</p>
+  <h3>整体验收条件</h3>${g.plan?.goalChecks.map(c=>'<p>'+esc(c.criterion)+'</p>').join('')||'等待计划'}</section>`
+}
+function board(g){
+  if(!g)return empty('workflow','从一个目标开始','告诉主 Agent 你想要的成果，执行成员会自动领取拆分后的任务。',btn('new','创建第一个目标','plus','button primary'))
+  const done=g.phase==='delivered',terminal=done||g.phase==='cancelled',fail=g.jobs.filter(j=>j.state==='failed')
+  const controls=done?download(g.id,'delivery.md','下载成果','button primary'):terminal?btn('reuse','重新发起','rotate-ccw'):btn(g.paused?'resume':'pause',g.paused?'继续':'暂停',g.paused?'play':'pause')+btn('cancel','停止','square','button quiet')
+  return `<div class="headline"><div><div class="titleline"><h1>${esc(g.title)}</h1>${tag(state(g),phase[state(g)])}</div>
+    <div class="info"><span>${logo(g.lead)}${initials[g.lead]} · 主 Agent</span><span>${icon('calendar-days')}${date(g.created)}</span>
+    <span>${icon('clock-3')}<span id="elapsed">${duration((terminal?g.updated:Date.now())-g.created)}</span></span></div></div>
+    <div class="actions">${controls}</div></div>
+    <p class="brief">${esc(g.objective)}</p>
+    ${fail.length&&!terminal?'<div class="warning"><div>'+esc([...new Set(fail.map(j=>j.error))].join(' · '))+'</div>'+btn('retry','重试中断项','rotate-ccw')+'</div>':''}
+    ${g.paused?'<div class="hint">新任务已暂停领取，正在执行的成员仍可提交。</div>':''}
+    <div class="tabs">${[['overview','概览','layout-dashboard'],['kanban','看板','columns-3'],['history','执行记录','history'],['source','目标与资料','paperclip']].map(([k,t,i])=>btn(k,t,i,tab===k?'tab active':'tab')).join('')}</div>
+    ${({overview,kanban,history,source})[tab](g)}`
+}
+function files(){
+  const list=ids.filter(g=>g.phase==='delivered')
+  return `<h1>成果库</h1><p class="brief">已通过主 Agent 验收的最终成果保存在本机，可查看对应的任务记录。</p>${list.length?'<section class="panel">'+list.map(g=>`<div class="library"><button data-goal="${g.id}">${icon('file-text')}<span>${esc(g.title)}<small>${date(g.updated)} · ${g.count} 项已验收</small></span></button>${download(g.id,'delivery.md','下载','link')}</div>`).join('')+'</section>':empty('folder-open','等待第一份交付','完成目标后可在此下载成果。')}`
+}
+function connections(){
+  return `<div class="row"><h1>本机连接</h1>${btn('refresh','刷新状态','refresh-cw')}</div>
+  <p class="brief">工作台调用这台电脑上已安装的命令行客户端。登录在对应工具内完成，工作台不保存密码和密钥。</p>
+  <div class="connect">${clients.map(c=>{
+    const cli=c.engine==='claude'?'claude.cmd auth login':'codex.cmd login'
+    return `<section class="panel"><div class="row"><h2>${logo(c.engine)}${initials[c.engine]}</h2>${tag(c.ready?'accepted':'failed',c.status)}</div>
+      <p>${esc(c.version||'找不到客户端')}</p>
+      ${c.status==='未启用'?'<p>本次工作台仅使用 Codex。启用后才会检查此客户端的登录状态。</p>'+btn('enable-claude','启用并检查登录','plug'):c.ready?'<div class="hint">可以担任主 Agent 或执行成员。实际可用性取决于账号额度与网络。</div>':c.installed?'<p>在本机 PowerShell 中运行，完成登录后刷新状态。</p><div class="cmd"><code>'+cli+'</code><button class="icon" data-copy="'+cli+'" aria-label="复制登录命令">'+icon('copy')+'</button></div>':'<p>安装客户端后重新检测。</p>'}
+      </section>`
+  }).join('')}</div><section class="panel limits"><h2>运行范围</h2>
+  <p>当前支持拆分文字任务、按依赖自动领取、提交 Markdown、逐项验收与定向返工。每次调用使用独立会话，不授予模型修改工程或执行外部操作的能力。</p>
+  <p>目标、资料和相关成果会提交至所选客户端的模型服务并使用对应额度。记录存放在本机项目的 .local 目录。请仅提交允许这些服务处理的资料。</p></section>`
+}
+function render(){
+  nav()
+  $('#main').innerHTML=view==='board'?board(goal):view==='files'?files():connections()
+  if($('#drawer').open)detail()
+  ticks()
+}
+
+function detail(){
+  const c=goal?.cards.find(x=>x.spec.key===selection)
+  if(!c){$('#drawer').close();return}
+  const s=c.submissions[version??c.submissions.length-1]
+  const checks=[...c.spec.checks,...(goal.finalKey===c.spec.key?goal.plan.goalChecks:[])]
+  const deps=c.spec.dependsOn.map(k=>goal.cards.find(t=>t.spec.key===k))
+  $('#drawer').innerHTML=`<div class="row"><div class="row">${tag(c.state,stage[c.state])}${labelOf(goal,c)}</div><button data-do="close" class="icon" aria-label="关闭详情">${icon('x')}</button></div>
+    <h2>${esc(c.spec.title)}</h2><p>${esc(c.spec.instruction)}</p>
+    ${deps.length?'<h3>前置任务</h3>'+deps.map(t=>`<button class="link dep" data-key="${t.spec.key}">${esc(t.spec.title)} ${esc(s?.inputs?.find(i=>i.key===t.spec.key)?.id?' · 已引用':' · '+stage[t.state])} ${icon('arrow-up-right')}</button>`).join(''):''}
+    <div class="row"><h3>提交成果</h3><span class="actions">${c.submissions.map((x,i)=>`<button class="ver ${s===x?'sel':''}" data-ver="${i}">v${x.version}</button>`).join('')}</span></div>
+    ${s?`<div class="paper document">${markdown(s.content)}</div><small>${esc(s.author)} · ${date(s.at)} · SHA-256 ${s.sha256.slice(0,12)}…</small>`:'<p>等待本次提交。</p>'}
+    <div class="row"><h3>${s?.audit?'主 Agent 验收':'验收条件'}</h3>${s?.audit?tag(s.audit.review.decision==='accept'?'accepted':'failed',s.audit.review.decision==='accept'?'通过':'退回'):''}</div>
+    ${checks.map(check=>{
+      const f=s?.audit?.review.findings.find(f=>f.checkId===check.id)
+      return `<div class="criterion ${f?.verdict||''}">${icon(!f?'circle':f.verdict==='pass'?'circle-check':'circle-x')}<div><strong>${esc(check.criterion)}</strong>
+      ${f?'<p>'+esc(f.reason)+'</p>':''}${s?.audit?.quotes[check.id]?'<blockquote>'+esc(s.audit.quotes[check.id])+'</blockquote>':''}</div></div>`
+    }).join('')}${s?.audit?.review.nextAction?'<p class="warning">'+esc(s.audit.review.nextAction)+'</p>':''}`
+  ticks()
+}
+async function update(id=goal?.id){
+  const n=++seq
+  const list=await api('goals')
+  const selected=list.find(g=>g.id===id)||list[0]
+  const item=selected?await api('goals/'+selected.id):null
+  if(n!==seq)return
+  ids=list;goal=item;render()
+}
+async function refresh(fresh){
+  clients=await api('clients'+(fresh?'?refresh=1':''))
+  render()
+}
+function fill(data){
+  $('#name').value=data.title;$('#objective').value=data.objective;$('#source').value=data.source
+}
+async function create(reuse){
+  if(!clients.length) await refresh(true)
+  $('#goal-form').reset()
+  formId=crypto.randomUUID()
+  $('#form-error').textContent=''
+  $('#lead').innerHTML=clients.map(c=>`<option value="${c.engine}" ${c.ready?'':'disabled'}>${initials[c.engine]}${c.ready?'':' · '+esc(c.status)}</option>`).join('')
+  $('#workers').innerHTML=clients.map(c=>`<label title="${esc(c.status)}"><input type="checkbox" name="member" value="${c.engine}" ${c.ready?'checked':'disabled'}>${initials[c.engine]}</label>`).join('')
+  const ready=clients.filter(c=>c.ready)
+  if(ready.length)$('#lead').value=ready[0].engine
+  $('#submit').disabled=!ready.length
+  $('#notice').textContent=(!ready.length?'请先到「本机连接」完成登录。':ready.length===1?'当前仅 '+initials[ready[0].engine]+' 已登录，会用独立会话执行。':'')+' 任务资料会提交给所选模型服务，使用其现有额度。每项最多自动返工 2 次。'
+  if(reuse&&goal)fill(goal)
+  $('#compose').showModal()
+}
+$('#goal-form').addEventListener('submit',async e=>{
+  e.preventDefault()
+  const workers=Array.from(document.querySelectorAll('[name=member]:checked'),el=>el.value)
+  if(!workers.length){$('#form-error').textContent='请至少选择一个执行成员';return}
+  $('#submit').disabled=true
+  try{
+    const result=await api('goals',{requestId:formId,title:$('#name').value,objective:$('#objective').value,source:$('#source').value,lead:$('#lead').value,workers})
+    $('#compose').close();tab='kanban';view='board';await update(result.id)
+  }catch(err){$('#form-error').textContent=err.message}
+  finally{$('#submit').disabled=false}
+})
+$('#file').addEventListener('change',async e=>{
+  const f=e.target.files[0]
+  if(!f)return
+  if(f.size>100000||!/\.(txt|md|csv|json)$/i.test(f.name)){$('#form-error').textContent='请选择小于 100 KB 的 UTF-8 文本';return}
+  const text=await f.text()
+  if(text.length>24000){$('#form-error').textContent='资料超过 24000 字，请先精简。';return}
+  $('#source').value=text;$('#form-error').textContent=''
+})
+document.addEventListener('click',async e=>{
+  const target=e.target.closest('[data-do],[data-key],[data-ver],[data-goal],[data-copy]')
+  if(!target)return
+  const {do:a,key,ver,goal:id,copy}=target.dataset
+  try{
+    if(a==='menu'){document.body.classList.add('menu');return}
+    document.body.classList.remove('menu')
+    if(id){view='board';tab='overview';await update(id);window.scrollTo(0,0);return}
+    if(key){selection=key;version=undefined;detail();if(!$('#drawer').open)$('#drawer').showModal();$('#drawer').scrollTop=0;return}
+    if(ver!==undefined){version=Number(ver);detail();return}
+    if(a==='close'){target.closest('dialog').close();return}
+    if(a==='new'||a==='reuse'){await create(a==='reuse');return}
+    if(a==='example'){fill(sample);return}
+    if(a==='import'){$('#file').click();return}
+    if(a==='copy'||copy){await navigator.clipboard.writeText(copy||goal.cards.find(c=>c.spec.key===goal.finalKey).submissions.at(-1).content);showToast('已复制');return}
+    if(a==='enable-claude'){
+      target.disabled=true
+      try{clients=await api('clients/enable-claude',{});render()}finally{target.disabled=false}
+      return
+    }
+    if(a==='refresh'){
+      target.disabled=true
+      try{await refresh(true);showToast('连接状态已更新')}finally{target.disabled=false}
+      return
+    }
+    if(a in pages){view=a;render();window.scrollTo(0,0);return}
+    if(['overview','history','source','kanban'].includes(a)){tab=a;render();return}
+    if(['retry','pause','resume','cancel'].includes(a)){
+      if(a==='cancel'&&!confirm('停止当前目标？正在执行的调用可能已经产生用量。'))return
+      if(a==='retry'&&!confirm('重新执行中断的步骤？可能再次使用模型额度。'))return
+      target.disabled=true
+      try{await api('goals/'+goal.id+'/'+a,{});await update()}finally{target.disabled=false}
+    }
+  }catch(err){showToast(err.message)}
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('menu')})
+async function init(){
+  ;({token,sample}=await api('init'))
+  await update()
+  refresh(false).catch(e=>showToast(e.message))
+  const stream=new EventSource('/api/events')
+  stream.onopen=()=>{$('#live').textContent='实时同步';$('#live').className='online'}
+  stream.onerror=()=>{$('#live').textContent='重新连接中';$('#live').className='warn'}
+  let timer
+  stream.onmessage=()=>{clearTimeout(timer);timer=setTimeout(()=>update().catch(e=>showToast(e.message)),100)}
+  setInterval(()=>{if($('#elapsed')&&goal&&['planning','active'].includes(goal.phase))$('#elapsed').textContent=duration(Date.now()-goal.created)},1000)
+}
+init().catch(err=>{showToast(err.message);$('#main').textContent='无法连接本地服务，请检查启动状态。'})

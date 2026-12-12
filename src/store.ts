@@ -1,0 +1,209 @@
+import { DatabaseSync } from 'node:sqlite'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, writeFileSync, renameSync } from 'node:fs'
+import { join,resolve } from 'node:path'
+import { ensure,normalize,sha,type Input,type Plan,type Task,type decision } from './protocol.ts'
+import { names,type Engine,type Reply } from './clients.ts'
+import { proof } from './proof.ts'
+
+export type Submission={
+  id:string;version:number;author:string;engine:Engine;content:string;sha256:string;at:number
+  inputs:{key:string;id:string;sha256:string}[];audit?:ReturnType<typeof decision>
+}
+type Card={spec:Task;state:'blocked'|'ready'|'running'|'in_review'|'accepted'|'failed'|'cancelled';submissions:Submission[]}
+type Type='plan'|'work'|'review'
+type Event={time:number;actor:string;text:string;key?:string}
+export type Job={
+  id:string;kind:Type;key:string;state:'queued'|'running'|'done'|'failed'|'cancelled'
+  token?:string;engine?:Engine;requiredEngine?:Engine;owner?:string;until?:number;started?:number;ended?:number;error?:string
+  replies:Omit<Reply,'text'>[];target?:string;revision:number
+}
+export type Goal=Input & {
+  id:string;created:number;updated:number;phase:'planning'|'active'|'delivered'|'cancelled';paused:boolean
+  plan?:Plan;finalKey?:string;cards:Card[];jobs:Job[];events:Event[]
+}
+export type Claim={goal:Goal;job:Job;engine:Engine;token:string}
+export type Lane={name:string;type:'lead'|'worker';engine:Engine;spare?:boolean}
+const ttl=60000
+const id=()=> 'g'+randomUUID().replaceAll('-','')
+export const current=(c:Card)=>c.submissions.at(-1)
+export const card=(g:Goal,key:string)=>g.cards.find(c=>c.spec.key===key)!
+export const acceptedInputs=(g:Goal,c:Card)=>c.spec.dependsOn.map(key=>{
+  const up=card(g,key),s=current(up)
+  ensure(up.state==='accepted' && s?.audit?.review.decision==='accept'&&s.sha256===sha(s.content),'上游未通过或版本不符')
+  return {key,id:s.id,sha256:s.sha256,content:s.content}
+})
+export function log(g:Goal,actor:string,text:string,key?:string){g.events.push({time:Date.now(),actor,text,key})}
+export function queue(g:Goal,kind:Type,key='',target?:string){
+  const c=card(g,key)
+  const revision=c ? c.submissions.length+(kind==='work'?1:0):1
+  ensure(!g.jobs.some(j=>j.kind===kind && j.key===key && ['queued','running'].includes(j.state)),'重复作业')
+  g.jobs.push({id:id(),kind,key,state:'queued',target,revision,replies:[]})
+}
+export function unlock(g:Goal){
+  for(const c of g.cards){
+    if(c.state==='blocked'&&c.spec.dependsOn.every(k=>card(g,k).state==='accepted')){
+      c.state='ready'
+      queue(g,'work',c.spec.key)
+      log(g,'协调服务','已开放领取 · '+c.spec.title,c.spec.key)
+    }
+  }
+}
+function failJob(g:Goal,j:Job,message:string){
+  j.state='failed';j.error=message;j.ended=Date.now()
+  if(j.key)card(g,j.key).state='failed'
+  log(g,j.owner||'协调服务',message,j.key)
+}
+export function command(g:Goal,action:string){
+  ensure(g.phase==='planning'||g.phase==='active','目标已结束')
+  if(action==='pause'||action==='resume'){
+    g.paused=action==='pause'
+    log(g,'你',g.paused?'暂停领取新任务，在途任务可交差':'继续调度')
+  }else if(action==='cancel'){
+    g.phase='cancelled';g.paused=false
+    for(const j of g.jobs)if(j.state==='queued'||j.state==='running'){j.state='cancelled';j.ended=Date.now()}
+    for(const c of g.cards)if(c.state!=='accepted')c.state='cancelled'
+    log(g,'你','已停止调度并撤销在途执行权')
+  }else if(action==='retry'){
+    const jobs=g.jobs.filter(j=>j.state==='failed')
+    ensure(jobs.length,'没有等待重试的作业')
+    for(const j of jobs){
+      j.state='cancelled'
+      if(j.key)card(g,j.key).state=j.kind==='review'?'in_review':'ready'
+      queue(g,j.kind,j.key,j.target)
+      if(j.kind==='work')g.jobs.at(-1)!.requiredEngine=j.engine
+    }
+    g.paused=false
+    log(g,'你','重新开放中断的作业，已验收部分保持不变')
+  }else throw new Error('不支持该操作')
+}
+
+type Row={body:string}
+export class Store {
+  db:DatabaseSync
+  root:string
+  constructor(dir:string){
+    this.root=resolve(dir);mkdirSync(this.root,{recursive:true})
+    this.db=new DatabaseSync(join(this.root,'workbench.sqlite'))
+    this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, created INTEGER NOT NULL, live INTEGER NOT NULL, request TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL);')
+  }
+  folder(g:Goal){return join(this.root,'runs',g.id)}
+  tx<T>(fn:()=>T):T{
+    this.db.exec('BEGIN IMMEDIATE')
+    try{const value=fn();this.db.exec('COMMIT');return value}
+    catch(e){this.db.exec('ROLLBACK');throw e}
+  }
+  get(id:string):Goal{
+    const row=this.db.prepare('SELECT body FROM goals WHERE id=?').get(id) as Row|undefined
+    ensure(row,'找不到目标')
+    return JSON.parse(row.body)
+  }
+  list(active=false):Goal[]{
+    return (this.db.prepare('SELECT body FROM goals '+(active?'WHERE live=1 ':'')+'ORDER BY created '+(active?'ASC':'DESC')).all() as Row[]).map(r=>JSON.parse(r.body))
+  }
+  save(g:Goal){
+    g.updated=Date.now()
+    this.db.prepare('UPDATE goals SET live=?,body=? WHERE id=?').run(Number(g.phase==='active'||g.phase==='planning'),JSON.stringify(g),g.id)
+  }
+  change(id:string,fn:(g:Goal)=>void){
+    return this.tx(()=>{const g=this.get(id);fn(g);this.save(g);return g})
+  }
+  create(body:Input,request:string=randomUUID()){
+    ensure(/^[\w-]{8,100}$/.test(request),'请求编号不合法')
+    const input=normalize(body)
+    const digest=sha(JSON.stringify(input))
+    return this.tx(()=>{
+      const old=this.db.prepare('SELECT digest,body FROM goals WHERE request=?').get(request)
+      if(old){ensure(old.digest===digest,'相同请求编号对应不同内容');return JSON.parse(String(old.body)) as Goal}
+      const g:Goal={...input,id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
+      log(g,'你','创建目标 · '+g.title)
+      queue(g,'plan')
+      this.db.prepare('INSERT INTO goals VALUES (?,?,1,?,?,?)').run(g.id,g.created,request,digest,JSON.stringify(g))
+      return g
+    })
+  }
+  claim(lane:Lane):Claim|undefined{
+    return this.tx(()=>{
+      const goals=this.list(true)
+      if(goals.some(g=>g.jobs.some(j=>j.state==='running'&&j.owner===lane.name)))return
+      for(const goal of goals){
+        if(goal.paused)continue
+        if(lane.type==='lead'?goal.lead!==lane.engine:!goal.workers.includes(lane.engine)||(lane.spare&&goal.workers.length>1))continue
+        const job=goal.jobs.find(j=>j.state==='queued'&&(!j.requiredEngine||j.requiredEngine===lane.engine)&&(lane.type==='lead'?j.kind!=='work':j.kind==='work'))
+        if(!job)continue
+        const c=card(goal,job.key)
+        if(job.kind==='work'){
+          // When two providers are allowed, rotate even if the plan happens to be serial.
+          // The other lane must actually be free. Never reserve a card for an occupied lane.
+          if(goal.workers.length>1&&!job.requiredEngine){
+            const counts=(engine:Engine)=>goal.jobs.filter(j=>j.kind==='work'&&j.engine===engine).length
+            const other=goal.workers.find(engine=>engine!==lane.engine)!
+            const occupied=goals.some(g=>g.jobs.some(j=>j.kind==='work'&&j.state==='running'&&j.engine===other))
+            if(!occupied && counts(other)<counts(lane.engine))continue
+          }
+          ensure(c.state==='ready' && c.submissions.length+1===job.revision,'领取版本不符')
+          acceptedInputs(goal,c)
+          c.state='running'
+        }
+        if(job.kind==='review')ensure(c.state==='in_review' && current(c)?.id===job.target,'审核版本不符')
+        const token=randomUUID()
+        job.state='running';job.owner=lane.name;job.engine=lane.engine;job.token=token
+        job.started=Date.now();job.until=Date.now()+ttl
+        log(goal,lane.name,job.kind==='plan'?'开始拆解目标':(job.kind==='work'?'自动领取 · ':'开始验收 · ')+c.spec.title+' v'+job.revision,job.key)
+        this.save(goal)
+        return {goal,job,engine:lane.engine,token}
+      }
+    })
+  }
+  owned(claim:Claim,fn:(g:Goal,j:Job)=>void){
+    return this.tx(()=>{
+      const g=this.get(claim.goal.id),j=g.jobs.find(j=>j.id===claim.job.id)
+      if(!j||j.state!=='running'||j.token!==claim.token||!j.until||j.until<=Date.now()||g.phase==='cancelled')return false
+      fn(g,j);this.save(g);return true
+    })
+  }
+  renew(claim:Claim){return this.owned(claim,(_g,j)=>{j.until=Date.now()+ttl})}
+  finish(claim:Claim,fn:(g:Goal,j:Job)=>void){
+    return this.owned(claim,(g,j)=>{
+      j.state='done';j.ended=Date.now()
+      fn(g,j)
+    })
+  }
+  fail(claim:Claim,why:string){return this.owned(claim,(g,j)=>failJob(g,j,why))}
+  expire(){
+    this.tx(()=>{
+      for(const g of this.list(true)){
+        const stale=g.jobs.filter(j=>j.state==='running'&&j.until!<=Date.now())
+        for(const j of stale)failJob(g,j,'执行权已过期，旧结果已作废。请核对用量后重试。')
+        if(stale.length)this.save(g)
+      }
+    })
+  }
+  export(g:Goal){
+    const dir=this.folder(g);mkdirSync(dir,{recursive:true})
+    const write=(name:string,text:string)=>{
+      const dst=join(dir,name),temp=dst+'.'+randomUUID()+'.tmp'
+      writeFileSync(temp,text,'utf8');renameSync(temp,dst)
+    }
+    const json=(x:unknown)=>JSON.stringify(x,(key,value)=>key==='token'?undefined:value,2)
+    if(g.plan)write('plan.json',json(g.plan))
+    for(const c of g.cards)for(const s of c.submissions){
+      const prefix='task-'+c.spec.key+'-v'+s.version
+      write(prefix+'.md',s.content)
+      if(s.audit)write(prefix+'.review.json',json(s.audit.review))
+    }
+    if(g.phase==='delivered'){
+      const result=current(card(g,g.finalKey!))!
+      ensure(result.sha256===sha(result.content),'交付文件哈希不符')
+      write('delivery.md',result.content)
+      write('verification.json',json(proof(g)))
+    }
+    write('record.json',json(g))
+  }
+  close(){this.db.close()}
+}
+export const lanes:Lane[]=(['codex','claude'] as Engine[]).flatMap(engine=>[
+  {engine,name:names[engine]+' · 主 Agent',type:'lead'},
+  {engine,name:names[engine]+' · 01',type:'worker'},
+  {engine,name:names[engine]+' · 02',type:'worker',spare:true}
+] as Lane[])

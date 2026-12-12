@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "0.1",
+  "goalId": "weekly-report",
+  "goalVersion": 1,
+  "objective": "把本周进展和风险整理成一页中文周报，每项附可追溯的原文链接，仅在项目内交付。",
+  "sources": {
+    "board": "sample-board-v1",
+    "minutes": "sample-minutes-v1"
+  },
+  "tasks": [
+    {
+      "key": "progress",
+      "title": "归纳已完成工作",
+      "instruction": "从本周任务表提取已完成项目，保留任务编号、结论和对应记录的链接。",
+      "skills": ["records.extract"],
+      "dependsOn": [],
+      "inputs": { "records": "source:board" },
+      "outputs": { "items": "application/json" },
+      "checks": [
+        { "id": "progress-links", "criterion": "每条进展的来源都能定位到任务表的原记录。", "checker": "references.resolve", "params": { "source": "records" } },
+        { "id": "progress-truth", "criterion": "本周已完成事项无遗漏，进行中的工作没有被写成已完成。" }
+      ],
+      "effect": "read_only"
+    },
+    {
+      "key": "risks",
+      "title": "整理项目风险",
+      "instruction": "提取会议纪要中的未解决风险、影响和原文链接，未明确的信息标为待确认。",
+      "skills": ["minutes.analyze"],
+      "dependsOn": [],
+      "inputs": { "notes": "source:minutes" },
+      "outputs": { "items": "application/json" },
+      "checks": [
+        { "id": "risk-links", "criterion": "每项风险都附有可定位到纪要原文的链接。", "checker": "references.resolve", "params": { "source": "notes" } },
+        { "id": "risk-truth", "criterion": "风险与原文一致，无遗漏或擅自推断。" }
+      ],
+      "effect": "read_only"
+    },
+    {
+      "key": "compose",
+      "title": "合成一页周报",
+      "instruction": "只合并两份已验收清单，保留原文链接，生成排版清晰的中文 PDF。",
+      "skills": ["document.compose", "pdf.render"],
+      "dependsOn": ["progress", "risks"],
+      "inputs": { "updates": "task:progress/items", "issues": "task:risks/items" },
+      "outputs": { "report": "application/pdf" },
+      "checks": [
+        { "id": "one-page", "criterion": "文件可打开，恰好一页。", "checker": "pdf.pages", "params": { "count": 1 } },
+        { "id": "readable", "criterion": "文字无裁切或重叠，进展和风险清晰分区。" }
+      ],
+      "effect": "sandbox_write"
+    }
+  ],
+  "deliverables": ["task:compose/report"],
+  "goalChecks": [
+    { "id": "trace", "criterion": "最终 PDF 中的每条结论都能回到其获准来源，合成后链接仍可用。", "checker": "pdf.references" },
+    { "id": "coverage", "criterion": "周报完整保留两份已验收清单中的事实，满足原始目标，没有增加原文不支持的结论。" }
+  ]
+}

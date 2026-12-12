@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "协作系统候选计划 v0.1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "goalId", "goalVersion", "objective", "sources", "tasks", "deliverables", "goalChecks"],
+  "properties": {
+    "schemaVersion": { "const": "0.1" },
+    "goalId": { "$ref": "#/$defs/key" },
+    "goalVersion": { "type": "integer", "minimum": 1 },
+    "objective": { "$ref": "#/$defs/text" },
+    "sources": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": { "$ref": "#/$defs/key" }
+    },
+    "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/task" } },
+    "deliverables": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/taskOutput" }
+    },
+    "goalChecks": { "$ref": "#/$defs/checks" }
+  },
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "taskOutput": { "type": "string", "pattern": "^task:[a-z][a-z0-9._-]{0,63}/[a-z][a-z0-9._-]{0,63}$" },
+    "checks": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "criterion"],
+        "properties": {
+          "id": { "$ref": "#/$defs/key" },
+          "criterion": { "$ref": "#/$defs/text" },
+          "checker": { "$ref": "#/$defs/key" },
+          "params": { "type": "object" }
+        },
+        "dependentRequired": { "params": ["checker"] }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "title", "instruction", "skills", "dependsOn", "inputs", "outputs", "checks", "effect"],
+      "properties": {
+        "key": { "$ref": "#/$defs/key" },
+        "title": { "$ref": "#/$defs/text" },
+        "instruction": { "$ref": "#/$defs/text" },
+        "skills": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "$ref": "#/$defs/key" }
+        },
+        "dependsOn": {
+          "type": "array", "uniqueItems": true,
+          "items": { "$ref": "#/$defs/key" }
+        },
+        "inputs": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/key" },
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "pattern": "^source:[a-z][a-z0-9._-]{0,63}$" },
+              { "$ref": "#/$defs/taskOutput" }
+            ]
+          }
+        },
+        "outputs": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/key" },
+          "additionalProperties": {
+            "type": "string", "pattern": "^[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*$"
+          }
+        },
+        "checks": { "$ref": "#/$defs/checks" },
+        "effect": { "enum": ["read_only", "sandbox_write", "external_write"] }
+      }
+    }
+  }
+}

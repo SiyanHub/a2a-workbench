@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A2A 工作台</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" href="data:,">
+<script src="/icons.js" defer></script>
+<script src="/ui.js" defer></script>
+</head>
+<body>
+<div id="shade" data-do="close-menu"></div>
+<aside id="rail">
+  <header class="brand">
+    <svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#133e36"/><path d="M6 26 15.4 9h5.1L11 26Z" fill="#a2f0c5"/><path d="m17.5 18 4.1-7L30 26h-8Z" fill="#fcfffd"/><circle cx="16.6" cy="24" r="2.8" fill="#5dd6b4"/></svg>
+    A2A 工作台
+    <button data-do="close-menu" class="icon mobile" aria-label="关闭菜单"><i data-lucide="x"></i></button>
+  </header>
+  <nav id="nav" aria-label="工作台导航"></nav>
+  <div class="rail-label">最近目标</div>
+  <div id="recent"></div>
+  <div class="clients">
+    <div class="row"><span class="rail-label">本机客户端</span><button data-do="refresh" class="icon" aria-label="刷新登录状态"><i data-lucide="refresh-cw"></i></button></div>
+    <div id="clients"></div>
+  </div>
+</aside>
+<div id="workspace">
+  <header id="bar">
+    <button data-do="menu" class="icon mobile" aria-label="打开菜单"><i data-lucide="menu"></i></button>
+    <span class="crumb"><i data-lucide="monitor"></i>本机空间 <i data-lucide="chevron-right"></i></span>
+    <span id="location">任务看板</span>
+    <span id="live" class="muted"></span>
+    <button data-do="new" class="button primary"><i data-lucide="plus"></i>新建目标</button>
+  </header>
+  <main id="main"><div class="empty">正在读取本机任务…</div></main>
+</div>
+<dialog id="compose">
+  <form id="goal-form">
+    <div class="row"><h2>新建目标</h2><button type="button" data-do="close" class="icon" aria-label="关闭"><i data-lucide="x"></i></button></div>
+    <div class="row"><label for="name">目标名称</label><button class="link" type="button" data-do="example"><i data-lucide="sparkles"></i>填入周报示例</button></div>
+    <input id="name" maxlength="80" placeholder="例如，本周项目简报">
+    <label for="objective">想要什么成果？</label>
+    <textarea id="objective" required maxlength="4000" rows="3" placeholder="说明任务、交付要求和验收条件。当前支持文本和 Markdown。"></textarea>
+    <div class="row"><label for="source">参考资料 <small>可选</small></label><button type="button" class="link" data-do="import"><i data-lucide="file-up"></i>导入文本</button></div>
+    <input id="file" type="file" accept=".txt,.csv,.md,.json" hidden>
+    <textarea id="source" maxlength="24000" rows="4" placeholder="粘贴本次任务所需的文字资料，最多 24000 字。"></textarea>
+    <div class="assign"><div><label for="lead">主 Agent · 拆解与验收</label><select id="lead"></select></div>
+      <div><label>执行成员 · 自动领取</label><div id="workers"></div></div>
+    </div>
+    <div class="hint" id="notice"></div>
+    <div id="form-error" role="alert"></div>
+    <div class="row end"><button type="button" class="button" data-do="close">取消</button><button class="button primary" id="submit"><i data-lucide="play"></i>开始协作</button></div>
+  </form>
+</dialog>
+<dialog id="drawer"></dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
