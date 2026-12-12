@@ -121,6 +121,7 @@ export class Devices{
       return job.receipt===sha(body.failed===true?failure:help?'请求协助 · '+help:'')
     }
     if(job.state==='done'){
+      if(job.lookup)return typeof body.reply?.text==='string'&&sha(body.reply.text)===job.lookup.digest
       const s=card(goal,job.key).submissions.find(x=>x.id===job.id)
       return !!s&&s.content===body.reply?.text
     }

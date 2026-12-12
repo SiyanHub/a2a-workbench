@@ -1,5 +1,6 @@
 import { sha } from './protocol.ts'
 import type { Goal } from './store.ts'
+import { verifiedChecks } from './repo-report.ts'
 
 // Mechanical consistency checks for the recorded run. No inference or network calls.
 export function proof(g:Goal){
@@ -51,7 +52,12 @@ export function proof(g:Goal){
       w.candidate.digest!==final.sha256||!final.tests?.length||!final.tests.every(t=>t.pass))missing.push('项目提交、审批或测试记录不完整')
   }
   const workersCovered=g.workers.every(w=>executed.has(w))
-  return {projectCommit:g.automation?.merged??g.workspace?.applied,manualResolutions:g.automation?.integration?.resolutions.map(r=>r.path),rolledBackBy:g.workspace?.rollback,goalId:g.id,lead:g.lead,workers:g.workers,acceptedWorkerEngines:[...executed],
+  if(g.repository){
+    const patch=g.repository.candidate,final=g.cards.find(c=>c.spec.key===g.finalKey)?.submissions.at(-1)
+    if(!patch||patch.commit!==g.repository.applied||patch.submission!==final?.id||patch.digest!==final.sha256||
+      !verifiedChecks(patch))missing.push('仓库提交、项目检查或审批不完整')
+  }
+  return {projectCommit:g.repository?.applied??g.automation?.merged??g.workspace?.applied,manualResolutions:g.automation?.integration?.resolutions.map(r=>r.path),rolledBackBy:g.repository?.rollback??g.workspace?.rollback,goalId:g.id,lead:g.lead,workers:g.workers,acceptedWorkerEngines:[...executed],
     workersCovered,verified:missing.length===0&&workersCovered,issues:missing,checksWithQuotes:checked,
     tasks:g.cards.length,finishedSteps:jobs.length,recordedSessions:new Set(jobs.flatMap(j=>j.replies.map(r=>r.session)).filter(Boolean)).size,
     elapsedMs:g.updated-g.created,description:'核对当前记录中角色、提交、哈希、依赖、会话与验收引用。该检查不验证外部服务商身份或业务结论。'}

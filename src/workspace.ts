@@ -17,10 +17,10 @@ export class Repository{
       GIT_COMMITTER_NAME:'A2A Workbench',GIT_COMMITTER_EMAIL:'workbench@localhost'})
   }
   args(args:string[]){return ['-c','core.hooksPath='+join(this.dir,'disabled-hooks'),'-c','core.quotePath=false',...args]}
-  raw(args:string[],input=''){
+  raw(args:string[],input='',options:{timeout?:number;maxBuffer?:number;env?:NodeJS.ProcessEnv}={}){
     return new Promise<Buffer>((resolve,reject)=>{
-      const child=execFile('git',this.args(args),{cwd:this.dir,env:this.env,windowsHide:true,encoding:'buffer',
-        timeout:15000,maxBuffer:2000000},(err,data)=>err?reject(Error('项目 Git 操作失败，检查 Git 安装及副本状态 · '+args[0])):resolve(data))
+      const child=execFile('git',this.args(args),{cwd:this.dir,env:options.env??this.env,windowsHide:true,encoding:'buffer',
+        timeout:options.timeout??15000,maxBuffer:options.maxBuffer??2000000},(err,data)=>err?reject(Error('项目 Git 操作失败，检查 Git 安装及副本状态 · '+args[0])):resolve(data))
       child.stdin!.on('error',()=>{})
       child.stdin!.end(input)
     })

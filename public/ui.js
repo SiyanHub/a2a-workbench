@@ -5,7 +5,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&
 const memberName=id=>esc(goal?.team?.find(a=>a.engine===id)?.name??clients.find(a=>a.engine===id)?.name??id)
 const skillName=k=>esc(new Map([['text.extract','资料提取'],['text.analyze','分析判断'],['text.compose','撰写合成'],['code.edit','代码修改']]).get(k)??k)
 const skillList=skills=>skills.map(skillName).join(' · ')
-const pages={board:['columns-3','任务看板'],teams:['users','团队项目'],files:['folder-open','成果库'],connect:['cable','本机连接'],devices:['monitor-smartphone','设备管理']}
+const pages={board:['columns-3','任务看板'],teams:['users','团队项目'],repos:['git-branch','代码仓库'],files:['folder-open','成果库'],connect:['cable','本机连接'],devices:['monitor-smartphone','设备管理']}
 const stage={ready:'待领取',blocked:'等前置',running:'执行中',in_review:'待验收',accepted:'已通过',failed:'需处理',cancelled:'已取消'}
 const phase={approval:'待审批',rolledBack:'已回滚',active:'执行中',planning:'拆解中',delivered:'已交付',cancelled:'已取消',paused:'已暂停',failed:'需处理'}
 const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false})
@@ -13,12 +13,12 @@ const date=t=>new Date(t).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-dig
 const duration=t=>t<60000?Math.max(1,Math.round(t/1000))+' 秒':Math.floor(t/60000)+' 分 '+Math.floor(t%60000/1000)+' 秒'
 const ticks=()=>lucide.createIcons({attrs:{width:17,height:17,'stroke-width':1.8}})
 const logo=engine=>`<span class="avatar ${engine}">${icon(engine==='claude'?'asterisk':'terminal')}</span>`
-const state=g=>g.rolledBack||g.workspace?.rollback?'rolledBack':g.phase==='cancelled'?'cancelled':g.failed||g.jobs?.some(j=>j.state==='failed')?'failed':g.paused?'paused':g.phase
+const state=g=>g.rolledBack||g.repository?.rollback||g.workspace?.rollback?'rolledBack':g.phase==='cancelled'?'cancelled':g.failed||g.jobs?.some(j=>j.state==='failed')?'failed':g.paused?'paused':g.phase
 const tag=(key,label)=>`<span class="tag ${key}"><b></b>${esc(label)}</span>`
 const download=(id,file,label,cls='button')=>`<a class="${cls}" download href="/api/goals/${id}/download/${file}">${icon('download')}${label}</a>`
 const btn=(doit,label,ic,cls='button')=>`<button class="${cls}" data-do="${doit}">${ic?icon(ic):''}${label}</button>`
 const empty=(ic,t,sub,act='')=>`<div class="empty"><span class="emptyIcon">${icon(ic)}</span><h2>${t}</h2><p>${sub}</p>${act}</div>`
-let selectedTeam,goal,ids=[],clients=[],token,sample,view='board',tab='overview',selection,version,seq=0,toastTimer,formId
+let repoDemo,selectedRepo,selectedTeam,goal,ids=[],clients=[],token,sample,view='board',tab='overview',selection,version,seq=0,toastTimer,formId
 const showToast=text=>{
   $('#toast').textContent=text;$('#toast').hidden=false
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,3600)
@@ -73,7 +73,7 @@ function overview(g){
     </section>
     ${g.phase==='delivered'?`<section class="panel filecard">
       <div class="row panelhead"><h2>${icon('file-text')}交付成果</h2><button class="link" data-key="${g.finalKey}">查看验收${icon('arrow-up-right')}</button></div>
-      <div class="document">${markdown(g.workspace?.candidate?.summary??final.submissions.at(-1).content)}</div>
+      <div class="document">${markdown(g.repository?.candidate?.summary??g.workspace?.candidate?.summary??final.submissions.at(-1).content)}</div>
       <div class="row finalfoot"><span>delivery.md</span>${btn('copy','复制正文','copy','link')}</div>
     </section>`:`<section class="panel"><div class="row panelhead"><h2>原始资料</h2>${btn('source','查看全部','arrow-up-right','link')}</div><div class="sourceExcerpt">${esc(g.source.slice(0,350))||'本次未附加资料'}</div></section>`}
   </div>
@@ -123,7 +123,7 @@ function source(g){
 function board(g){
   if(!g)return empty('workflow','从一个目标开始','告诉主 Agent 你想要的成果，执行成员会自动领取拆分后的任务。',btn('new','创建第一个目标','plus','button primary'))
   const pending=g.phase==='approval',done=g.phase==='delivered',terminal=done||pending||g.phase==='cancelled',fail=g.jobs.filter(j=>j.state==='failed')
-  const controls=pending?btn('inspect-change','查看变更','git-compare','button primary'):done&&g.project?download(g.id,'project.zip',g.workspace?.rollback?'下载回滚版':'下载项目','button primary'):done?download(g.id,'delivery.md','下载成果','button primary'):terminal?btn('reuse','重新发起','rotate-ccw'):btn(g.paused?'resume':'pause',g.paused?'继续':'暂停',g.paused?'play':'pause')+btn('cancel','停止','square','button quiet')
+  const controls=g.repository&&terminal?btn('open-repo',pending?'检查与审批':'查看仓库','git-branch','button primary'):pending?btn('inspect-change','查看变更','git-compare','button primary'):done&&g.project?download(g.id,'project.zip',g.workspace?.rollback?'下载回滚版':'下载项目','button primary'):done?download(g.id,'delivery.md','下载成果','button primary'):terminal?btn('reuse','重新发起','rotate-ccw'):btn(g.paused?'resume':'pause',g.paused?'继续':'暂停',g.paused?'play':'pause')+btn('cancel','停止','square','button quiet')
   return `<div class="headline"><div><div class="titleline"><h1>${esc(g.title)}</h1>${tag(state(g),phase[state(g)])}</div>
     <div class="info"><span>${logo(g.lead)}${memberName(g.lead)} · 主 Agent</span><span>${icon('calendar-days')}${date(g.created)}</span>
     <span>${icon('clock-3')}<span id="elapsed">${duration((terminal?g.updated:Date.now())-g.created)}</span></span></div></div>
@@ -131,7 +131,7 @@ function board(g){
     <p class="brief">${esc(g.objective)}</p>
     ${fail.length&&!terminal?'<div class="warning"><div>'+esc([...new Set(fail.map(j=>j.error))].join(' · '))+'</div>'+btn('retry','重试中断项','rotate-ccw')+'</div>':''}
     ${g.paused?'<div class="hint">新任务已暂停领取，正在执行的成员仍可提交。</div>':''}
-    ${g.project?projectPanel(g):''}
+    ${g.repository?repoSummary(g):g.project?projectPanel(g):''}
     <div class="tabs">${[['overview','概览','layout-dashboard'],['kanban','看板','columns-3'],['history','执行记录','history'],['source','目标与资料','paperclip']].map(([k,t,i])=>btn(k,t,i,tab===k?'tab active':'tab')).join('')}</div>
     ${({overview,kanban,history,source})[tab](g)}`
 }
@@ -186,11 +186,19 @@ function connections(){
       ${c.status==='未启用'?'<p>Claude Code 默认关闭。启用后才会检查此客户端的登录状态。</p>'+btn('enable-claude','启用并检查登录','plug'):c.ready?'<div class="hint">可以担任主 Agent 或执行成员。实际可用性取决于账号额度与网络。</div>':c.installed?'<p>在本机 PowerShell 中运行，完成登录后刷新状态。</p><div class="cmd"><code>'+cli+'</code><button class="icon" data-copy="'+cli+'" aria-label="复制登录命令">'+icon('copy')+'</button></div>':'<p>安装客户端后重新检测。</p>'}
       </section>`
   }).join('')}</div><section class="panel limits"><h2>运行范围</h2>
-  <p>当前支持文字和小型代码项目，按依赖领取、测试、验收与定向返工。内置客户端禁用工具。扩展成员的权限和数据保留策略由对应服务管理。</p>
+  <p>支持文字、小型项目与本机 Git 仓库，按依赖领取、测试、验收与定向返工。内置客户端禁用工具。扩展成员的权限和数据保留策略由对应服务管理。</p>
   <p>目标、资料和相关成果会提交至所选客户端的模型服务并使用对应额度。记录存放在本机项目的 .local 目录。请仅提交允许这些服务处理的资料。</p></section>`
 }
 function render(){
   nav()
+  if(view==='repos'){
+    if(!$('#repo-root')){
+      $('#main').innerHTML='<div id="repo-root"></div>'
+      repoPage($('#repo-root'),repoDemo?{id:goal.repository.id,goal:goal.id}:selectedRepo)
+      selectedRepo=undefined
+    }
+    ticks();return
+  }
   if(view==='teams'){
     if(!$('#team-root')){
       $('#main').innerHTML='<div id="team-root"></div>'
@@ -293,7 +301,7 @@ document.addEventListener('click',async e=>{
     if(a==='inspect-change'){$('#project-panel').scrollIntoView({block:'start'});return}
     if(['approve','reject','rollback'].includes(a)){await decideChange(a,target);return}
     if(a==='import'){$('#file').click();return}
-    if(a==='copy'||copy){await navigator.clipboard.writeText(copy||goal.workspace?.candidate?.summary||goal.cards.find(c=>c.spec.key===goal.finalKey).submissions.at(-1).content);showToast('已复制');return}
+    if(a==='copy'||copy){await navigator.clipboard.writeText(copy||goal.repository?.candidate?.summary||goal.workspace?.candidate?.summary||goal.cards.find(c=>c.spec.key===goal.finalKey).submissions.at(-1).content);showToast('已复制');return}
     if(a==='enable-claude'){
       target.disabled=true
       try{clients=await api('clients/enable-claude',{});render()}finally{target.disabled=false}
@@ -324,6 +332,7 @@ document.addEventListener('click',async e=>{
       }finally{target.disabled=false}
       return
     }
+    if(a==='open-repo'){selectedRepo={id:goal.repository.id,goal:goal.id};view='repos';render();window.scrollTo(0,0);return}
     if(a==='team-approval'){selectedTeam=goal.automation.team;view='teams';render();window.scrollTo(0,0);return}
     if(a in pages){view=a;render();window.scrollTo(0,0);return}
     if(['overview','history','source','kanban'].includes(a)){tab=a;render();return}
@@ -337,7 +346,13 @@ document.addEventListener('click',async e=>{
 })
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('menu')})
 async function init(){
-  ;({token,sample}=await api('init'))
+  ;({token,sample,repoDemo}=await api('init'))
+  if(repoDemo){
+    document.body.classList.add('repo-demo')
+    document.title='离线仓库演练 · A2A 工作台'
+    $('#bar [data-do=new]').replaceWith(Object.assign(document.createElement('span'),{className:'tag approval',textContent:'离线演练'}))
+    view='repos'
+  }
   await update()
   refresh(false).catch(e=>showToast(e.message))
   setInterval(()=>{if(view==='devices'&&fleet?.host&&!document.hidden)loadDevices().catch(e=>showToast(e.message))},5000)

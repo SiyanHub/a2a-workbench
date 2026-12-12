@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { mkdirSync,openSync,closeSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { sample } from './protocol.ts'
+import { sample,version } from './protocol.ts'
 const port=Number(process.env.A2A_PORT||4737)
 const address='http://127.0.0.1:'+port
 const dir=resolve(process.env.A2A_HOME||'.local')
@@ -34,7 +34,9 @@ async function main(){
     for(let i=0;i<35;i++){await sleep(250);if(await online()){ready=true;break}}
     if(!ready)throw new Error('工作台启动失败，请查看 .local/server.log 或检查端口占用')
   }
-  console.log('本机工作台 '+address)
+  const active=(await request('ping')).version
+  if(active!==version)throw new Error('当前工作台版本为 '+(active||'未知')+'。请先暂停任务并等待执行结束，运行「停止工作台.cmd」后再启动 v'+version+'。')
+  console.log('本机工作台 v'+version+' '+address)
   if(action==='mixed'){
     const health=await request('clients/enable-claude',{},(await request('init')).token)
     if(!sample.workers.every(engine=>health.some((c:any)=>c.engine===engine&&c.ready)))throw new Error('两个客户端都需要先登录，请在「本机连接」查看。')

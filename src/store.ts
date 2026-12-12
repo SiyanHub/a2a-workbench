@@ -7,6 +7,9 @@ import { type Engine,type Reply } from './clients.ts'
 import { Registry,type Agent,type Lane } from './agents.ts'
 import type { Report,Workspace } from './project.ts'
 import { proof,usage } from './proof.ts'
+import type { GitRun,Lookup,Finding } from './repo-context.ts'
+import { pullRequest,reviewReport } from './repo-report.ts'
+import { getRepo } from './repo-index.ts'
 import type { Automation } from './autonomy.ts'
 
 export type Submission={
@@ -17,12 +20,14 @@ type Card={spec:Task;state:'blocked'|'ready'|'running'|'in_review'|'accepted'|'f
 type Type='plan'|'work'|'review'
 type Event={time:number;actor:string;text:string;key?:string}
 export type Job={
+  lookup?:{request:Lookup;result:Finding[];digest:string}
   handoff?:{from:string;reason:string};receipt?:string
   id:string;kind:Type;key:string;state:'queued'|'running'|'done'|'failed'|'cancelled'
   automatic?:boolean;token?:string;engine?:Engine;requiredEngine?:Engine;owner?:string;until?:number;started?:number;ended?:number;error?:string
   replies:Omit<Reply,'text'>[];target?:string;revision:number
 }
 export type Goal=Input & {
+  repository?:GitRun
   automation?:Automation
   id:string;created:number;updated:number;phase:'planning'|'active'|'approval'|'delivered'|'cancelled';paused:boolean
   workspace?:Workspace;team?:Agent[];plan?:Plan;finalKey?:string;cards:Card[];jobs:Job[];events:Event[]
@@ -62,9 +67,11 @@ export function failJob(g:Goal,j:Job,message:string){
 export function attempts(g:Goal,engine:string){
   return g.jobs.filter(j=>j.kind==='work'&&j.engine===engine).length
 }
+export const policy=(g:Goal)=>g.repository??g.automation
 function eligible(g:Goal,j:Job,a:Agent){
+  const limit=policy(g)?.limit
   return a.engine!==j.handoff?.from&&(!j.requiredEngine||j.requiredEngine===a.engine)&&
-    (!g.automation||attempts(g,a.engine)<g.automation.limit)&&card(g,j.key).spec.skills.every(s=>a.skills.includes(s))
+    (!limit||attempts(g,a.engine)<limit)&&card(g,j.key).spec.skills.every(s=>a.skills.includes(s))
 }
 export function command(g:Goal,action:string){
   ensure(g.phase==='planning'||g.phase==='active','目标已结束')
@@ -83,7 +90,7 @@ export function command(g:Goal,action:string){
       j.state='cancelled'
       if(j.key)card(g,j.key).state=j.kind==='review'?'in_review':'ready'
       queue(g,j.kind,j.key,j.target)
-      if(j.kind==='work'&&!g.automation?.transfer)g.jobs.at(-1)!.requiredEngine=j.requiredEngine??j.engine
+      if(j.kind==='work'&&!policy(g)?.transfer)g.jobs.at(-1)!.requiredEngine=j.requiredEngine??j.engine
     }
     g.paused=false
     log(g,'你','重新开放中断的作业，已验收部分保持不变')
@@ -117,9 +124,9 @@ export class Store {
     return (this.db.prepare('SELECT body FROM goals '+(active?'WHERE live=1 ':'')+'ORDER BY created '+(active?'ASC':'DESC')).all() as Row[]).map(r=>JSON.parse(r.body))
   }
   save(g:Goal){
-    if(g.automation)for(const j of g.jobs){
+    if(policy(g))for(const j of g.jobs){
       if(j.kind==='work'&&j.state==='queued'&&!g.team!.some(a=>eligible(g,j,a)))
-        failJob(g,j,'匹配成员的接单上限已用完，请在团队项目追加次数后重试')
+        failJob(g,j,'匹配成员的接单上限已用完，请追加次数后重试')
     }
     g.updated=Date.now()
     this.db.prepare('UPDATE goals SET live=?,body=? WHERE id=?').run(Number(g.phase==='active'||g.phase==='planning'),JSON.stringify(g),g.id)
@@ -127,17 +134,17 @@ export class Store {
   change(id:string,fn:(g:Goal)=>void){
     return this.tx(()=>{const g=this.get(id);fn(g);this.save(g);return g})
   }
-  create(body:Input,request:string=randomUUID(),automation?:Automation){
+  create(body:Input,request:string=randomUUID(),automation?:Automation,repository?:GitRun){
     ensure(/^[\w-]{8,100}$/.test(request),'请求编号不合法')
     const input=normalize(body)
-    const digest=sha(JSON.stringify(automation?{input,automation}:input))
+    const digest=sha(JSON.stringify(repository?{input,repository}:automation?{input,automation}:input))
     return this.tx(()=>{
       const old=this.db.prepare('SELECT digest,body FROM goals WHERE request=?').get(request)
       if(old){ensure(old.digest===digest,'相同请求编号对应不同内容');return JSON.parse(String(old.body)) as Goal}
       const team=this.registry.team(input)
-      ensure(input.project||team.some(a=>a.skills.some(k=>k!=='code.edit')),'需要选择支持文字任务的执行成员')
-      ensure(!input.project||team.some(a=>a.skills.includes('code.edit')),'需要选择至少一个支持 code.edit 的执行成员')
-      const g:Goal={...input,team,automation,id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
+      ensure(input.project||repository||team.some(a=>a.skills.some(k=>k!=='code.edit')),'需要选择支持文字任务的执行成员')
+      ensure(!(input.project||repository)||team.some(a=>a.skills.includes('code.edit')),'需要选择至少一个支持 code.edit 的执行成员')
+      const g:Goal={...input,team,automation,repository,id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
       log(g,'你','创建目标 · '+g.title)
       queue(g,'plan')
       this.db.prepare('INSERT INTO goals VALUES (?,?,1,?,?,?)').run(g.id,g.created,request,digest,JSON.stringify(g))
@@ -216,11 +223,12 @@ export class Store {
     return this.owned(claim,(g,j)=>{
       if(metrics)j.replies.push(metrics)
       failJob(g,j,why)
-      if(!transfer||!g.automation||j.kind!=='work')return
+      if(!transfer||!policy(g)||j.kind!=='work')return
       j.receipt=sha(why)
-      if(!g.automation.transfer||j.handoff||g.paused||!this.compatible(g))return
+      if(!policy(g)?.transfer||g.jobs.some(x=>x.key===j.key&&x.revision===j.revision&&x.handoff)||j.handoff||g.paused||!this.compatible(g))return
       const handoff={from:claim.engine,reason:help||'上一位成员未能完成，请独立处理本任务。'}
-      if(!g.team!.some(a=>this.registry.available(a.engine)&&eligible(g,{...j,handoff},a)))return
+      // A lookup continuation belongs to its requester until a handoff is approved.
+      if(!g.team!.some(a=>this.registry.available(a.engine)&&eligible(g,{...j,requiredEngine:undefined,handoff},a)))return
       j.state='cancelled'
       card(g,j.key).state='ready'
       queue(g,'work',j.key)
@@ -247,15 +255,21 @@ export class Store {
     if(g.plan)write('plan.json',json(g.plan))
     for(const c of g.cards)for(const s of c.submissions){
       const prefix='task-'+c.spec.key+'-v'+s.version
-      write(prefix+(g.project&&c.spec.key===g.finalKey?'.json':'.md'),s.content)
+      write(prefix+((g.project||g.repository)&&c.spec.key===g.finalKey?'.json':'.md'),s.content)
       if(s.tests)write(prefix+'.tests.json',json(s.tests))
       if(s.audit)write(prefix+'.review.json',json(s.audit.review))
     }
     if(g.phase==='delivered'){
       const result=current(card(g,g.finalKey!))!
       ensure(result.sha256===sha(result.content),'交付文件哈希不符')
-      write('delivery.md',g.workspace?.candidate?g.workspace.candidate.summary:result.content)
+      write('delivery.md',g.repository?.candidate?.summary??g.workspace?.candidate?.summary??result.content)
       write('verification.json',json(proof(g)))
+      if(g.repository?.candidate){
+        const draft=pullRequest(g,getRepo(this,g.repository.id))
+        write('review.md',reviewReport(g))
+        write('pull-request.md','# '+draft.title+'\n\n'+draft.body)
+        write('changes.patch',g.repository.candidate.diff)
+      }
     }
     write('record.json',json({...g,usage:usage(g)}))
   }

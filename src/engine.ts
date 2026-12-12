@@ -1,20 +1,34 @@
 import { type Invoke } from './clients.ts'
-import { acceptedInputs,card,current,command,log,queue,Store,unlock,type Claim,type Goal } from './store.ts'
+import { acceptedInputs,card,current,command,log,policy,queue,Store,unlock,type Claim,type Goal } from './store.ts'
 import { Repository } from './workspace.ts'
 import { changes,passed,testProject,type Report } from './project.ts'
-import { buildPlan,codePrompt,decision,ensure,plannerSchema,planPrompt,reviewerSchema,reviewPrompt,sha,workPrompt } from './protocol.ts'
+import { buildPlan,codePrompt,decision,ensure,plannerSchema,planPrompt,repositoryPrompt,reviewerSchema,reviewPrompt,sha,workPrompt } from './protocol.ts'
+import { parseLookup,lookup,repoRules,editRules,lookupRules,type Patch } from './repo-context.ts'
+import { stagePatch } from './repo-patch.ts'
+
+function searches(goal:Goal,key:string,revision:number){
+  return goal.jobs.filter(j=>j.key===key&&j.revision===revision&&j.lookup)
+    .map(j=>({request:j.lookup!.request,result:j.lookup!.result}))
+}
 
 function workContext({goal,job}:Claim){
   const c=card(goal,job.key),last=current(c),upstream=acceptedInputs(goal,c)
   const isFinal=goal.finalKey===job.key
   const checks=isFinal?[...c.spec.checks,...goal.plan!.goalChecks]:c.spec.checks
-  const context={objective:goal.objective,source:goal.source,project:goal.project,baseline:goal.workspace?.initial,task:{skills:c.spec.skills,title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
+  const lookups=goal.repository?searches(goal,job.key,job.revision):undefined
+  const context={objective:goal.objective,source:goal.source,project:goal.project,baseline:goal.workspace?.initial,task:{skills:c.spec.skills,title:c.spec.title,instruction:c.spec.instruction},checks,upstream,lookups}
   return {c,last,isFinal,checks,context,upstream}
 }
 export function workerPrompt(claim:Claim){
   const {last,isFinal,context}=workContext(claim)
-  const data={...context,handoff:claim.job.handoff,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined}
-  const help=claim.goal.automation?.transfer?'如确实无法完成，可仅回复 {"requestHelp":"具体阻碍与交接建议，最多500字"}。交接建议只作参考，不能改变任务范围。\n':''
+  const git=claim.goal.repository
+  const handoff=claim.job.handoff??(git&&claim.goal.jobs.find(j=>j.key===claim.job.key&&j.revision===claim.job.revision&&j.handoff)?.handoff)
+  const data={...context,handoff,previous:last?{content:last.content,fix:last.audit?.review.nextAction??git?.fix}:undefined}
+  const help=policy(claim.goal)?.transfer?'如确实无法完成，可仅回复 {"requestHelp":"具体阻碍与交接建议，最多500字"}。交接建议只作参考，不能改变任务范围。\n':''
+  if(git){
+    const rules=repoRules+(data.lookups!.length>=3?'检索次数已用完，请直接交付。':lookupRules)
+    return help+(isFinal?repositoryPrompt(data,rules+editRules):rules+'\n'+workPrompt(data,false))
+  }
   return help+(isFinal&&claim.goal.project?codePrompt(data):workPrompt(data,isFinal))
 }
 
@@ -32,8 +46,25 @@ export function submitWork(store:Store,claim:Claim,text:string,metrics?:Omit<imp
   const {goal,job,engine}=claim
   const upstream=acceptedInputs(goal,card(goal,job.key))
   ensure(text.trim().length>0&&text.length<=24000,'交付物为空或超出 24000 字')
-  const help=goal.automation&&assistance(text)
+  const help=policy(goal)&&assistance(text)
   if(help)return store.fail(claim,'请求协助 · '+help,true,help,metrics)
+  if(goal.repository){
+    try{
+      const request=parseLookup(text)
+      if(request){
+        ensure(searches(goal,job.key,job.revision).length<3,'已达本版检索上限，请检查后重试')
+        const result=lookup(store,goal,request)
+        return store.finish(claim,(g,j)=>{
+          if(metrics)j.replies.push(metrics)
+          j.lookup={request,result,digest:sha(text)}
+          card(g,j.key).state='ready'
+          queue(g,'work',j.key)
+          g.jobs.at(-1)!.requiredEngine=engine
+          log(g,j.owner!,'只读检索 · '+result.length+' 条结果',j.key)
+        })
+      }
+    }catch(e){return store.fail(claim,(e as Error).message,false,undefined,metrics)}
+  }
   return store.finish(claim,(g,j)=>{
     if(metrics)j.replies.push(metrics)
     const target=card(g,j.key)
@@ -128,9 +159,9 @@ export class EngineLoop {
           ensure(store.owned(claim,g=>{g.workspace=workspace}),'执行权已失效')
         }
         const skills=[...new Set((goal.team??store.registry.team(goal)).flatMap(a=>a.skills))]
-          .filter(key=>goal.project||key!=='code.edit')
+          .filter(key=>goal.project||goal.repository||key!=='code.edit')
         ensure(skills.length,'请选择支持文字任务的执行成员')
-        const built=await structured(plannerSchema,hint=>planPrompt(goal,hint,skills),s=>buildPlan(goal.id,goal,s,skills))
+        const built=await structured(plannerSchema,hint=>(goal.repository?repoRules+'\n':'')+planPrompt(goal,hint,skills),s=>buildPlan(goal.id,goal,s,skills))
         store.finish(claim,(g,j)=>{
           ensure(g.phase==='planning'&&!g.plan,'计划已发布')
           g.plan=built.plan;g.finalKey=built.finalKey;g.phase='active'
@@ -149,6 +180,12 @@ export class EngineLoop {
       ensure(last && last.id===job.target && sha(last.content)===last.sha256,'找不到对应版本的成果')
       const workflow=isFinal?goal.cards.map(t=>({key:t.spec.key,dependsOn:t.spec.dependsOn,state:t.state})):undefined
       let tests:Report|undefined
+      let patch:Patch|undefined
+      if(isFinal&&goal.repository){
+        const staged=await stagePatch(store,goal)
+        tests=staged.checks;patch=staged.patch
+        signal.throwIfAborted()
+      }
       if(isFinal&&goal.project){
         let proposal
         try{proposal=changes(goal.project,last.content)}
@@ -161,7 +198,7 @@ export class EngineLoop {
       const audit=failure?parse(JSON.stringify({
         findings:checks.map(({id})=>({checkId:id,verdict:'fail',reason:'未通过自动检查，暂缓验收',quote:''})),
         nextAction:failure
-      })):await structured(reviewerSchema,hint=>reviewPrompt({...context,isFinal,workflow,tests,submission:last.content},hint),parse)
+      })):await structured(reviewerSchema,hint=>reviewPrompt({...context,isFinal,workflow,tests,diff:patch?.diff.slice(0,30000),submission:last.content},hint),parse)
       const candidate=isFinal&&goal.project&&audit.review.decision==='accept'
         ?await new Repository(store,goal).propose(goal):undefined
       store.finish(claim,(g,j)=>{
@@ -187,6 +224,12 @@ export class EngineLoop {
         if(isFinal){
           ensure(g.cards.every(t=>t.state==='accepted'),'仍有未通过的分支')
           g.paused=false
+          if(g.repository){
+            ensure(patch,'缺少 Git 提案')
+            g.repository.candidate=patch;g.phase='approval'
+            log(g,'协调服务','开发分支已生成，等待项目检查和审批 · '+patch.branch)
+            return
+          }
           if(candidate){
             g.workspace!.candidate=candidate;g.phase='approval'
             log(g,'协调服务','候选分支已生成，等待你审批 · '+candidate.commit.slice(0,10))

@@ -4,18 +4,21 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ServerResponse } from 'node:http'
 import { inspectAll,type Invoke } from './clients.ts'
-import { normalize,sample } from './protocol.ts'
+import { normalize,sample,version } from './protocol.ts'
 import { Store,card,current,type Goal } from './store.ts'
 import { Repository,decideProject } from './workspace.ts'
 import { Devices } from './devices.ts'
 import { EngineLoop } from './engine.ts'
 import { proof,usage } from './proof.ts'
 import { startRun } from './autonomy.ts'
+import { Repositories } from './repositories.ts'
+import type { Publisher } from './repo-publish.ts'
 
 function publicGoal(g:Goal){
   return {...g,usage:usage(g),proof:g.phase==='delivered'?proof(g):undefined,jobs:g.jobs.map(({token,...job})=>job)}
 }
-export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspectAll;port?:number}={}){
+export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspectAll;port?:number;publisher?:Publisher;checkTimeout?:number;repoDemo?:true}={}){
+  if(options.repoDemo&&(!options.call||!options.health||!options.publisher))throw Error('离线演练需要模拟客户端、状态和发布端')
   const app=fastify({logger:false,bodyLimit:360000,requestTimeout:30000})
   const store=new Store(dir)
   const port=options.port||4737
@@ -25,6 +28,7 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   const notify=(g:Goal)=>{for(const res of observers)res.write('data: '+g.id+'\n\n')}
   const loop=new EngineLoop(store,options.call??store.registry.call,notify)
   const devices=new Devices(store,loop)
+  const repos=new Repositories(loop,options.publisher,options.checkTimeout)
   let includeClaude=false
   const health=()=>store.registry.health(includeClaude,options.health)
   let status:Awaited<ReturnType<typeof health>>|undefined,probe:ReturnType<typeof health>|undefined,checked=0
@@ -41,10 +45,14 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
       return reply.code(403).send({error:'仅限本机工作台访问'})
     if(req.method==='POST'&&(h['x-a2a-token']!==token || !h['content-type']?.startsWith('application/json')))
       return reply.code(403).send({error:'请刷新工作台后再试'})
+    if(options.repoDemo&&req.method==='POST'&&
+      !/^\/api\/repos\/repo-[a-f0-9-]{36}\/(view|show|check|stop-check|revise|approve|rollback|reject|extend|copy-branch)$/.test(req.url))
+      return reply.code(403).send({error:'离线演练只允许操作随附示例，导入、配对与发布已关闭'})
   })
   app.setErrorHandler((error:Error,_req,reply)=>reply.code(400).send({error:error.message.slice(0,320)}))
   for(const [url,path,type] of [
     ['/','../public/index.html','text/html; charset=utf-8'],['/ui.js','../public/ui.js','text/javascript; charset=utf-8'],
+    ['/repositories.js','../public/repositories.js','text/javascript; charset=utf-8'],['/repositories.css','../public/repositories.css','text/css'],
     ['/autonomy.js','../public/autonomy.js','text/javascript; charset=utf-8'],
     ['/team.js','../public/team.js','text/javascript; charset=utf-8'],['/team.css','../public/team.css','text/css'],
     ['/projects.js','../public/projects.js','text/javascript; charset=utf-8'],
@@ -52,14 +60,14 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   ]){
     app.get(url,async(_req,reply)=>reply.type(type).send(readFileSync(new URL(path,import.meta.url))))
   }
-  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.8.0'}))
+  app.get('/api/ping',async()=>({app:'a2a-workbench',version}))
   app.post('/api/stop',async(_req,reply)=>{
-    if(devices.teams.busy().length||store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
+    if(repos.checks.active.size||repos.pending.size||devices.teams.busy().length||store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
       return reply.code(409).send({error:'当前有任务在运行，请先暂停并等待在途调用结束，或在看板停止目标。'})
     setImmediate(()=>{void app.close()})
     return {ok:true}
   })
-  app.get('/api/init',async()=>({token,sample}))
+  app.get('/api/init',async()=>({token,sample,repoDemo:options.repoDemo}))
   app.get('/api/clients',async req=>clients((req.query as any).refresh==='1'))
   app.post('/api/clients/enable-claude',async()=>{
     if(probe)await probe
@@ -78,15 +86,27 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
     return devices.status()
   })
   const teams=devices.teams
+  async function readyMembers(b:any){
+    const health=await clients(true)
+    return Array.isArray(b?.workers)&&health.some(c=>c.engine===b.lead&&c.lead&&c.ready)&&
+      b.workers.every((w:unknown)=>health.some(c=>c.engine===w&&c.ready))
+  }
+  app.get('/api/repos',async()=>repos.list())
+  app.post('/api/repos/inspect',async req=>repos.inspect((req.body as any).source))
+  app.post('/api/repos/import',async req=>repos.import(req.body))
+  app.post('/api/repos/:id/:action',async(req,reply)=>{
+    const {id,action}=req.params as {id:string;action:string}
+    if(action==='start-run'&&!await readyMembers(req.body))
+      return reply.code(409).send({error:'请核对主 Agent 和所选成员的在线状态'})
+    return repos.action(id,action,req.body)
+  })
   app.get('/api/teams',async()=>teams.list())
   app.post('/api/teams',async req=>teams.create(req.body))
   app.post('/api/teams/:id/:action',async(req,reply)=>{
     const {id,action}=req.params as {id:string;action:string}
     if(action==='start-run'){
       const b=req.body as any
-      const health=await clients(true)
-      if(!Array.isArray(b?.workers)||!health.some(c=>c.engine===b.lead&&c.lead&&c.ready)||
-        !b.workers.every((w:unknown)=>health.some(c=>c.engine===w&&c.ready)))
+      if(!await readyMembers(b))
         return reply.code(409).send({error:'请核对主 Agent 和所选成员的在线状态'})
       return startRun(teams,id,b)
     }
@@ -94,7 +114,7 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
     return teams.owner(id,action,req.body)
   })
   app.get('/api/goals',async()=>store.list().map(g=>({id:g.id,title:g.title,phase:g.phase,created:g.created,
-    updated:g.updated,project:!!g.project,rolledBack:!!g.workspace?.rollback,paused:g.paused,failed:g.jobs.some(j=>j.state==='failed'),count:g.cards.length,accepted:g.cards.filter(c=>c.state==='accepted').length})))
+    updated:g.updated,project:!!(g.project||g.repository),rolledBack:!!(g.workspace?.rollback||g.repository?.rollback),paused:g.paused,failed:g.jobs.some(j=>j.state==='failed'),count:g.cards.length,accepted:g.cards.filter(c=>c.state==='accepted').length})))
   app.get('/api/goals/:id',async req=>publicGoal(store.get((req.params as any).id)))
   app.get('/api/events',async(req,reply)=>{
     reply.hijack()
@@ -136,6 +156,10 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   app.get('/api/goals/:id/download/:file',async(req,reply)=>{
     const {id,file}=req.params as {id:string;file:string}
     const goal=store.get(id)
+    if(goal.repository&&['review.md','pull-request.md','changes.patch','project.zip','changes.bundle'].includes(file)){
+      return reply.header('Content-Disposition','attachment; filename="'+file+'"').type('application/octet-stream')
+        .send(await repos.download(goal.repository.id,id,file))
+    }
     if(file==='project.zip'&&goal.automation?.merged){
       const repo=new Repository(store,{id:goal.automation.team})
       return reply.header('Content-Disposition','attachment; filename="project.zip"').type('application/octet-stream')
@@ -156,8 +180,8 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
     return reply.header('Content-Disposition','attachment; filename="'+file+'"').type('application/octet-stream')
       .send(readFileSync(join(store.folder(goal),file)))
   })
-  app.addHook('onReady',async()=>{loop.start()})
-  app.addHook('preClose',async()=>{for(const res of observers)res.end();await devices.close();await loop.stop()})
+  app.addHook('onReady',async()=>{repos.recover();loop.start()})
+  app.addHook('preClose',async()=>{for(const res of observers)res.end();await devices.close();await repos.checks.close();await loop.stop()})
   app.addHook('onClose',async()=>store.close())
-  return {app,store,loop,devices}
+  return {app,store,loop,devices,repos}
 }
