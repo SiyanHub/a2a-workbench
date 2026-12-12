@@ -65,7 +65,7 @@ function checksPanel(tests){
 }
 function projectPanel(g){
   const w=g.workspace,c=w?.candidate,final=g.cards.find(t=>t.spec.key===g.finalKey)?.submissions.at(-1)
-  const summary=w?.rollback?'已回滚至导入内容':w?.applied?'变更已应用':w?.rejected?'变更已拒绝':c?'请核对变更后审批':'项目副本'
+  const summary=g.automation?.merged?'已合并到团队项目':w?.rollback?'已回滚至导入内容':w?.applied?'变更已应用':w?.rejected?'变更已拒绝':c?'请核对变更后审批':'项目副本'
   const diff=c?.diff.split('\n').map(line=>`<span class="${line.startsWith('+')?'plus':line.startsWith('-')?'minus':line.startsWith('@@')?'hunk':''}">${esc(line)}</span>`).join('\n')
   return `<section class="panel projectPanel" id="project-panel">
     <div class="row"><h2>${icon('git-branch')}${summary}</h2>${w?download(g.id,'original.zip','下载原版','link'):''}</div>
@@ -76,8 +76,9 @@ function projectPanel(g){
     ${c?`<div class="row"><h3>变更 · ${c.paths.length} 个文件 · ${c.commit.slice(0,8)}</h3>${download(g.id,'changes.patch','下载补丁','link')}</div>
       <p>${esc(c.summary)}</p>
       <details ${g.phase==='approval'?'open':''}><summary>查看代码差异</summary><pre class="diff">${diff}</pre></details>
-      ${g.phase==='approval'?`<div class="row"><small>仅更新工作台副本，不写回源目录。</small><div class="actions">${btn('reject','拒绝','x')}${btn('approve','批准并应用','check','button primary')}</div></div>`:''}
+      ${g.phase==='approval'&&g.automation?btn('team-approval','前往团队项目审批','users','button primary'):g.phase==='approval'?`<div class="row"><small>仅更新工作台副本，不写回源目录。</small><div class="actions">${btn('reject','拒绝','x')}${btn('approve','批准并应用','check','button primary')}</div></div>`:''}
       ${w.applied&&!w.rollback?btn('rollback','回滚项目副本','undo-2','link'):''}
+      ${g.automation?.merged?'<small>上方为 Agent 原始提案，项目 ZIP 包含团队合并结果及人工处理的冲突。</small>':''}
       ${w.rollback?'<div class="hint">已创建回滚提交 '+w.rollback.slice(0,10)+'，保留原审批历史。</div>':''}`:''}
   </section>`
 }

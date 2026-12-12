@@ -60,3 +60,17 @@ export function repairMock(failFirst=false):Invoke{
     return result
   }
 }
+
+export function teamMock():Invoke{
+  const base=simulated()
+  return async input=>{
+    const reply=await base(input)
+    if(input.prompt.includes('综合上游分析完成代码修改')){
+      reply.text=JSON.stringify({summary:'补充说明和类型',files:[
+        {path:'sum.ts',content:'export function sum(a:number,b:number):number{return a+b}\n'},
+        {path:'说明.md',content:'sum 示例：2 + 3 = 5'}
+      ]})
+    }
+    return {...reply,tokens:12}
+  }
+}

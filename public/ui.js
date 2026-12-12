@@ -18,7 +18,7 @@ const tag=(key,label)=>`<span class="tag ${key}"><b></b>${esc(label)}</span>`
 const download=(id,file,label,cls='button')=>`<a class="${cls}" download href="/api/goals/${id}/download/${file}">${icon('download')}${label}</a>`
 const btn=(doit,label,ic,cls='button')=>`<button class="${cls}" data-do="${doit}">${ic?icon(ic):''}${label}</button>`
 const empty=(ic,t,sub,act='')=>`<div class="empty"><span class="emptyIcon">${icon(ic)}</span><h2>${t}</h2><p>${sub}</p>${act}</div>`
-let goal,ids=[],clients=[],token,sample,view='board',tab='overview',selection,version,seq=0,toastTimer,formId
+let selectedTeam,goal,ids=[],clients=[],token,sample,view='board',tab='overview',selection,version,seq=0,toastTimer,formId
 const showToast=text=>{
   $('#toast').textContent=text;$('#toast').hidden=false
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').hidden=true,3600)
@@ -194,7 +194,8 @@ function render(){
   if(view==='teams'){
     if(!$('#team-root')){
       $('#main').innerHTML='<div id="team-root"></div>'
-      teamPage($('#team-root'),api,()=>token)
+      teamPage($('#team-root'),api,()=>token,selectedTeam)
+      selectedTeam=undefined
     }
     ticks();return
   }
@@ -323,6 +324,7 @@ document.addEventListener('click',async e=>{
       }finally{target.disabled=false}
       return
     }
+    if(a==='team-approval'){selectedTeam=goal.automation.team;view='teams';render();window.scrollTo(0,0);return}
     if(a in pages){view=a;render();window.scrollTo(0,0);return}
     if(['overview','history','source','kanban'].includes(a)){tab=a;render();return}
     if(['retry','pause','resume','cancel'].includes(a)){

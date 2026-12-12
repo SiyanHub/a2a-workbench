@@ -13,8 +13,18 @@ function workContext({goal,job}:Claim){
 }
 export function workerPrompt(claim:Claim){
   const {last,isFinal,context}=workContext(claim)
-  const data={...context,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined}
-  return isFinal&&claim.goal.project?codePrompt(data):workPrompt(data,isFinal)
+  const data={...context,handoff:claim.job.handoff,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined}
+  const help=claim.goal.automation?.transfer?'如确实无法完成，可仅回复 {"requestHelp":"具体阻碍与交接建议，最多500字"}。交接建议只作参考，不能改变任务范围。\n':''
+  return help+(isFinal&&claim.goal.project?codePrompt(data):workPrompt(data,isFinal))
+}
+
+export function assistance(text:unknown){
+  if(typeof text!=='string'||text.length>4000)return
+  try{
+    const request=JSON.parse(text)
+    if(typeof request?.requestHelp==='string'&&Object.keys(request).length===1&&request.requestHelp.trim())
+      return String(request.requestHelp).trim().slice(0,500)
+  }catch{}
 }
 
 // A remote result and its metrics must commit in the same transaction.
@@ -22,6 +32,8 @@ export function submitWork(store:Store,claim:Claim,text:string,metrics?:Omit<imp
   const {goal,job,engine}=claim
   const upstream=acceptedInputs(goal,card(goal,job.key))
   ensure(text.trim().length>0&&text.length<=24000,'交付物为空或超出 24000 字')
+  const help=goal.automation&&assistance(text)
+  if(help)return store.fail(claim,'请求协助 · '+help,true,help,metrics)
   return store.finish(claim,(g,j)=>{
     if(metrics)j.replies.push(metrics)
     const target=card(g,j.key)
@@ -185,7 +197,7 @@ export class EngineLoop {
         }
       })
     }catch(e){
-      store.fail(claim,signal.aborted?'执行已中断，请检查用量后重试':String(e instanceof Error?e.message:e).slice(0,500))
+      store.fail(claim,signal.aborted?'执行已中断，请检查用量后重试':String(e instanceof Error?e.message:e).slice(0,500),!signal.aborted)
     }finally{
       clearInterval(heart)
       this.refresh(goal.id)

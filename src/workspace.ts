@@ -77,6 +77,7 @@ export class Repository{
 
 export async function decideProject(store:Store,id:string,action:string,commit:string){
   const g=store.get(id),w=g.workspace,c=w?.candidate
+  ensure(!g.automation||action==='reject','请在团队项目中检查并合并')
   ensure(g.project&&w&&c&&c.commit===commit,'候选版本已变化，请刷新')
   const repo=new Repository(store,g)
   const final=current(card(g,g.finalKey!))!

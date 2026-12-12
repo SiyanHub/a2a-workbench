@@ -47,12 +47,12 @@ export class Registry{
     ])
   }
   hasHub=false
-  remote:()=>Array<Agent & {ready:boolean;status:string;version:string}>=()=>[]
+  remote:()=>Array<Agent & {ready:boolean;busy?:boolean;status:string;version:string}>=()=>[]
   get(engine:string){
     return this.agents.find(a=>a.engine===engine)??this.remote().find(a=>a.engine===engine)
   }
   available(engine:string){
-    return !engine.startsWith('device-')||this.remote().some(a=>a.engine===engine&&a.ready)
+    return !engine.startsWith('device-')||this.remote().some(a=>a.engine===engine&&a.ready&&!a.busy)
   }
   remoteLane(engine:string):Lane|undefined{
     const agent=this.get(engine)

@@ -5,7 +5,7 @@ import { join,resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs'
 import { createApp } from '../src/app.ts'
-import { simulated,repairMock } from './fixture.ts'
+import { simulated,repairMock,teamMock } from './fixture.ts'
 const live=process.argv.includes('--live')
 const dir=mkdtempSync(join(tmpdir(),'a2a-browser-'))
 const shots=resolve('.local/screens')
@@ -21,8 +21,8 @@ if(!live){
   assert(address&&typeof address==='object')
   writeFileSync(join(dir,'agents.json'),JSON.stringify([{engine:'extractor',kind:'http',name:'本机摘录员',port:address.port,skills:['text.extract']}]))
 }
-const textMock=simulated(1),codingMock=repairMock(true)
-const app=live?null:createApp(dir,{port,call:input=>input.prompt.includes('price.ts')?codingMock(input):textMock(input),health:async()=>[
+const textMock=simulated(1),codingMock=repairMock(true),autonomous=teamMock()
+const app=live?null:createApp(dir,{port,call:input=>input.prompt.includes('price.ts')?codingMock(input):input.prompt.includes('sum.ts')?autonomous(input):textMock(input),health:async()=>[
   {engine:'codex',installed:true,ready:true,status:'已登录',version:'mock'},
   {engine:'claude',installed:true,ready:true,status:'已登录',version:'mock'}
 ]}).app
@@ -186,6 +186,56 @@ try{
     await teamClick('create')
     await page.locator('#team-root h1').getByText('第二个项目').waitFor()
     assert.equal(await page.locator('[data-task]').count(),0)
+    await teamClick('choose-run')
+    await page.locator('#run-objective').fill('补充 sum 函数的返回值类型和说明')
+    await page.locator('#choose-codex').check()
+    await page.locator('#run-transfer').check()
+    page.once('dialog',d=>d.accept())
+    await teamClick('start-run')
+    await page.locator('[data-run]').waitFor()
+    await page.locator('[data-team=check-run]').waitFor({timeout:18000})
+    // A collaborator changes one of the same files before team integration.
+    await page.locator('#task-title').fill('增加版本说明')
+    await page.locator('#task-path').selectOption('说明.md')
+    await teamClick('publish')
+    await page.locator('[data-task]').waitFor()
+    await teamClick('editor')
+    const peer=await browser.newPage({ignoreHTTPSErrors:true})
+    peer.setDefaultTimeout(6000)
+    await peer.goto(await page.locator('#team-url').inputValue())
+    await peer.locator('#join-name').fill('协作者')
+    await peer.locator('[data-team=join]').click()
+    await peer.locator('[data-team=claim]').click()
+    await peer.locator('article textarea').fill('第一版文档')
+    await peer.locator('[aria-label=修改说明]').fill('版本说明')
+    await peer.locator('[data-team=submit]').click()
+    await peer.locator('article .tag').getByText('待审批').waitFor()
+    await peer.close()
+    await teamClick('refresh')
+    await teamClick('check')
+    await page.locator('[data-team=merge]').waitFor({timeout:12000})
+    page.once('dialog',d=>d.accept())
+    await teamClick('merge')
+    const resolution=page.locator('[data-resolution]')
+    assert.equal(await resolution.inputValue(),'第一版文档')
+    await teamClick('check-run')
+    await page.locator('#team-feedback').getByText('请逐项确认冲突文件').waitFor()
+    await resolution.fill('第一版文档\nsum 示例：2 + 3 = 5')
+    await page.locator('[data-confirm]').check()
+    await teamClick('check-run')
+    await page.locator('[data-team=merge-run]').waitFor({timeout:12000})
+    assert((await page.locator('[data-run] .diff').innerText()).includes('sum.ts'))
+    for(const width of [1360,390,320]){
+      await page.setViewportSize({width,height:900})
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'自主协作页面超宽 '+width)
+      if(width===1360)await page.screenshot({path:join(shots,'autonomy.png'),fullPage:true})
+    }
+    await page.setViewportSize({width:1360,height:920})
+    page.once('dialog',d=>d.accept())
+    await teamClick('merge-run')
+    await page.locator('[data-run] .delivered').waitFor()
+    assert.deepEqual(await page.locator('#run-stats b').allTextContents(),['3 / 3','100%','84','未知'])
+    console.log('OK autonomous team plan / multi-file review / Git merge')
     await page.locator('#team-select').selectOption(firstTeam)
     await page.locator('article .tag.accepted').waitFor()
     console.log('OK team invite / member auto claim / messages / check / merge / shared ZIP')

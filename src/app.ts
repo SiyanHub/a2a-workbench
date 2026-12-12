@@ -10,6 +10,7 @@ import { Repository,decideProject } from './workspace.ts'
 import { Devices } from './devices.ts'
 import { EngineLoop } from './engine.ts'
 import { proof,usage } from './proof.ts'
+import { startRun } from './autonomy.ts'
 
 function publicGoal(g:Goal){
   return {...g,usage:usage(g),proof:g.phase==='delivered'?proof(g):undefined,jobs:g.jobs.map(({token,...job})=>job)}
@@ -44,13 +45,14 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   app.setErrorHandler((error:Error,_req,reply)=>reply.code(400).send({error:error.message.slice(0,320)}))
   for(const [url,path,type] of [
     ['/','../public/index.html','text/html; charset=utf-8'],['/ui.js','../public/ui.js','text/javascript; charset=utf-8'],
+    ['/autonomy.js','../public/autonomy.js','text/javascript; charset=utf-8'],
     ['/team.js','../public/team.js','text/javascript; charset=utf-8'],['/team.css','../public/team.css','text/css'],
     ['/projects.js','../public/projects.js','text/javascript; charset=utf-8'],
     ['/style.css','../public/style.css','text/css; charset=utf-8'],['/icons.js','../node_modules/lucide/dist/umd/lucide.min.js','text/javascript']
   ]){
     app.get(url,async(_req,reply)=>reply.type(type).send(readFileSync(new URL(path,import.meta.url))))
   }
-  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.7.0'}))
+  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.8.0'}))
   app.post('/api/stop',async(_req,reply)=>{
     if(devices.teams.busy().length||store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
       return reply.code(409).send({error:'当前有任务在运行，请先暂停并等待在途调用结束，或在看板停止目标。'})
@@ -80,6 +82,14 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   app.post('/api/teams',async req=>teams.create(req.body))
   app.post('/api/teams/:id/:action',async(req,reply)=>{
     const {id,action}=req.params as {id:string;action:string}
+    if(action==='start-run'){
+      const b=req.body as any
+      const health=await clients(true)
+      if(!Array.isArray(b?.workers)||!health.some(c=>c.engine===b.lead&&c.lead&&c.ready)||
+        !b.workers.every((w:unknown)=>health.some(c=>c.engine===w&&c.ready)))
+        return reply.code(409).send({error:'请核对主 Agent 和所选成员的在线状态'})
+      return startRun(teams,id,b)
+    }
     if(action==='download')return reply.type('application/zip').send(await teams.archive(id))
     return teams.owner(id,action,req.body)
   })
@@ -126,6 +136,11 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   app.get('/api/goals/:id/download/:file',async(req,reply)=>{
     const {id,file}=req.params as {id:string;file:string}
     const goal=store.get(id)
+    if(file==='project.zip'&&goal.automation?.merged){
+      const repo=new Repository(store,{id:goal.automation.team})
+      return reply.header('Content-Disposition','attachment; filename="project.zip"').type('application/octet-stream')
+        .send(await repo.raw(['archive','--format=zip',goal.automation.merged]))
+    }
     if(goal.workspace&&['original.zip','project.zip','changes.patch'].includes(file)){
       const w=goal.workspace
       const repo=new Repository(store,goal)

@@ -1,6 +1,7 @@
 'use strict'
-function teamPage(root,api,getToken){
+function teamPage(root,api,getToken,selectedTeam){
   const owner=!!api
+  let agents,requestId
   const $=s=>root.querySelector(s)
   const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
   const button=(key,text,primary=false)=>`<button type="button" class="button${primary?' primary':''}" data-team="${key}">${text}</button>`
@@ -106,7 +107,7 @@ function teamPage(root,api,getToken){
   function render(keep=false){
     const fields=new Map(),open=[]
     if(keep){
-      for(const el of root.querySelectorAll('textarea,input:not([readonly]),select'))if(el.id)fields.set(el.id,el.value)
+      for(const el of root.querySelectorAll('textarea,input:not([readonly]),select'))if(el.id)fields.set(el.id,el.type==='checkbox'?el.checked:el.value)
       for(const el of root.querySelectorAll('details[open]'))if(el.id)open.push(el.id)
     }
     const content=$('#team-content')
@@ -122,6 +123,9 @@ function teamPage(root,api,getToken){
       ${button('refresh','刷新')}</div>
       <div class="row"><h1>${esc(team.name)}</h1>${button('download','下载当前 ZIP')}</div>
       <div class="team-grid"><div class="stack">
+      ${owner?autonomyForm(agents,button)+projectStats(team.runs)+team.runs.map(r=>runPanel(r,team,button)).join(''):
+        team.runs.map(r=>`<section class="panel stack"><b>自主协作 · ${r.merged?'已合并':r.phase==='cancelled'?'已停止':r.failed?'需处理':r.phase==='approval'?'待审批':r.paused?'已暂停':'进行中'}</b>
+          <small>${new Date(r.created).toLocaleString()} · 已验收 ${r.accepted} / ${r.total}</small></section>`).join('')}
       ${owner?`<section class="panel stack">
         <h2>发布任务</h2>
         <textarea rows="2" maxlength="800" id="task-title" aria-label="任务要求" placeholder="描述这次修改的目标与验收条件"></textarea>
@@ -137,7 +141,8 @@ function teamPage(root,api,getToken){
       <details id="cases"><summary>函数用例 · ${team.project.tests.length}</summary><pre>${esc(JSON.stringify(team.project.tests,null,2))}</pre></details></section>
       <section class="panel">${discussion()}</section>${people()}</div></div>`
     for(const [key,value] of fields){
-      const el=$('#'+key)
+      const el=$('#'+CSS.escape(key))
+      if(el?.type==='checkbox'){el.checked=value;continue}
       if(el&&key!=='team-select'&&(el.tagName!=='SELECT'||[...el.options].some(o=>o.value===value)))el.value=value
     }
     for(const key of open)if($('#'+key))$('#'+key).open=true
@@ -155,7 +160,7 @@ function teamPage(root,api,getToken){
     const next=selected||projects[0]?.id
     const snapshot=next?await api('teams/'+next+'/view',{}):null
     list=projects;id=next;team=snapshot
-    files=[];invite=null
+    files=[];invite=null;agents=null
     render()
   }
   async function run(fn,background=false){
@@ -181,11 +186,50 @@ function teamPage(root,api,getToken){
     })
     if(el.dataset.file!==undefined)files[el.dataset.file].editable=el.checked
   }
+  async function automate(action,el){
+    if(action==='choose-run'){
+      agents=await api('clients?refresh=1')
+      requestId=crypto.randomUUID()
+      render(true);return
+    }
+    if(action==='hide-run'){agents=null;render(true);return}
+    if(action==='start-run'){
+      const workers=[...root.querySelectorAll('[name=run-worker]:checked')].map(x=>x.value)
+      const objective=$('#run-objective').value.trim(),lead=$('#run-lead').value
+      if(!objective||!workers.length)throw Error('请写明需求并选择执行成员')
+      if(!workers.some(w=>agents.find(a=>a.engine===w)?.skills.includes('code.edit')))throw Error('至少选择一名能修改代码的成员')
+      const transfer=$('#run-transfer').checked,limit=Number($('#run-limit').value)
+      if(!confirm('将完整项目和用例发送给 '+[...new Set([lead,...workers])].join('、')+'，可能使用模型额度。确定启动？'))return
+      await request(action,{requestId,head:team.head,objective,workers,lead,limit,transfer})
+      agents=null
+      return refresh()
+    }
+    const panel=el.closest('[data-run]'),item=team.runs.find(r=>r.id===panel.dataset.run)
+    const body={run:item.id,head:team.head,limit:item.limit,commit:item.review?.commit}
+    if(action==='retry-run'||action==='reject-run'){
+      const reject=action==='reject-run'
+      if(!confirm(reject?'拒绝此提案并保留当前团队版本？':'重新安排中断任务？可能再次消耗模型额度。'))return
+      await api('goals/'+item.id+(reject?'/project/reject':'/retry'),reject?{commit:item.source}:{})
+      return refresh()
+    }
+    if(action==='extend'&&!confirm('增加每名执行成员的接单上限，重试时可能再次使用额度。继续？'))return
+    if(action==='check-run'||action==='merge-run'){
+      if(panel.querySelector('[data-confirm]:not(:checked)'))throw Error('请逐项确认冲突文件')
+      body.resolutions=item.conflicts.map((f,i)=>({path:f.path,content:panel.querySelector('[data-resolution="'+i+'"]').value}))
+      if(action==='merge-run'){
+        if(JSON.stringify(body.resolutions)!==JSON.stringify(item.review.resolutions))throw Error('冲突文件已编辑，请重新检查')
+        if(!confirm('确认将本次检查通过的全部修改合并到团队项目？'))return
+      }
+    }
+    team=await request(action,body)
+    render(true)
+  }
   root.onclick=e=>{
     const el=e.target.closest('[data-team]')
     if(!el)return
     run(async()=>{
       const action=el.dataset.team
+      if(owner&&(action.endsWith('-run')||action==='extend'))return automate(action,el)
       if(action==='new'){team=null;files=[];render();return}
       if(action==='back')return load(id)
       if(action==='sample'){
@@ -241,7 +285,7 @@ function teamPage(root,api,getToken){
       render(true)
     })
   }
-  run(()=>owner?load():token?refresh(false):render())
+  run(()=>owner?load(selectedTeam):token?refresh(false):render())
   const timer=setInterval(()=>{
     if(!root.isConnected){clearInterval(timer);return}
     if(team&&!document.hidden&&!root.querySelector('textarea:focus,input:focus,select:focus'))run(()=>refresh(true,true),true)

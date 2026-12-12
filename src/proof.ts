@@ -44,11 +44,14 @@ export function proof(g:Goal){
   if(g.project){
     const final=g.cards.find(t=>t.spec.key===g.finalKey)?.submissions.at(-1)
     const w=g.workspace
-    if(!w?.candidate||w.applied!==w.candidate.commit||w.candidate.submission!==final?.id||
+    const a=g.automation
+    const approved=a?!!a.merged&&a.merged===a.integration?.commit&&a.integration.source===w?.candidate?.commit&&
+      a.integration.checks.length>0&&a.integration.checks.every(t=>t.pass):w?.applied===w?.candidate?.commit
+    if(!w?.candidate||!approved||w.candidate.submission!==final?.id||
       w.candidate.digest!==final.sha256||!final.tests?.length||!final.tests.every(t=>t.pass))missing.push('项目提交、审批或测试记录不完整')
   }
   const workersCovered=g.workers.every(w=>executed.has(w))
-  return {projectCommit:g.workspace?.applied,rolledBackBy:g.workspace?.rollback,goalId:g.id,lead:g.lead,workers:g.workers,acceptedWorkerEngines:[...executed],
+  return {projectCommit:g.automation?.merged??g.workspace?.applied,manualResolutions:g.automation?.integration?.resolutions.map(r=>r.path),rolledBackBy:g.workspace?.rollback,goalId:g.id,lead:g.lead,workers:g.workers,acceptedWorkerEngines:[...executed],
     workersCovered,verified:missing.length===0&&workersCovered,issues:missing,checksWithQuotes:checked,
     tasks:g.cards.length,finishedSteps:jobs.length,recordedSessions:new Set(jobs.flatMap(j=>j.replies.map(r=>r.session)).filter(Boolean)).size,
     elapsedMs:g.updated-g.created,description:'核对当前记录中角色、提交、哈希、依赖、会话与验收引用。该检查不验证外部服务商身份或业务结论。'}

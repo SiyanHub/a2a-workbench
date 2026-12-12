@@ -5,6 +5,7 @@ import { Repository } from './workspace.ts'
 import { ensure,sha } from './protocol.ts'
 import type { Devices } from './devices.ts'
 import type { Ticket } from './link.ts'
+import { runs,runAction } from './autonomy.ts'
 
 type Role='viewer'|'editor'
 type Person={id:string;name:string;role:Role}
@@ -125,7 +126,7 @@ export class Teams{
   }
   view(team:Team,me?:Person){
     const expires=this.invites.get(team.id)?.expires
-    return {...team,me:me?.id,expires:!me&&expires&&expires>Date.now()?expires:undefined,
+    return {...team,runs:runs(this.store,team,!me),me:me?.id,expires:!me&&expires&&expires>Date.now()?expires:undefined,
       agents:me?undefined:this.hub.members().map(({engine,name,status,skills,ready})=>({engine,name,status,skills,ready})),
       tasks:team.tasks.map(({lease,...t})=>({...t,conflict:conflict(team,t),
         expired:!!lease&&t.state==='working'&&lease.until<=Date.now()}))}
@@ -167,6 +168,7 @@ export class Teams{
     if(team.messages.length>300)team.messages.shift()
   }
   async owner(id:string,action:string,b:any){
+    if(['check-run','merge-run','extend'].includes(action))return runAction(this,id,action,b)
     if(action==='check')return this.check(id,b)
     return this.store.tx(()=>{
       const team=this.get(id)

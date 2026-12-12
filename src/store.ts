@@ -7,6 +7,7 @@ import { type Engine,type Reply } from './clients.ts'
 import { Registry,type Agent,type Lane } from './agents.ts'
 import type { Report,Workspace } from './project.ts'
 import { proof,usage } from './proof.ts'
+import type { Automation } from './autonomy.ts'
 
 export type Submission={
   id:string;version:number;author:string;engine:Engine;content:string;sha256:string;at:number
@@ -16,11 +17,13 @@ type Card={spec:Task;state:'blocked'|'ready'|'running'|'in_review'|'accepted'|'f
 type Type='plan'|'work'|'review'
 type Event={time:number;actor:string;text:string;key?:string}
 export type Job={
+  handoff?:{from:string;reason:string};receipt?:string
   id:string;kind:Type;key:string;state:'queued'|'running'|'done'|'failed'|'cancelled'
   automatic?:boolean;token?:string;engine?:Engine;requiredEngine?:Engine;owner?:string;until?:number;started?:number;ended?:number;error?:string
   replies:Omit<Reply,'text'>[];target?:string;revision:number
 }
 export type Goal=Input & {
+  automation?:Automation
   id:string;created:number;updated:number;phase:'planning'|'active'|'approval'|'delivered'|'cancelled';paused:boolean
   workspace?:Workspace;team?:Agent[];plan?:Plan;finalKey?:string;cards:Card[];jobs:Job[];events:Event[]
 }
@@ -56,6 +59,13 @@ export function failJob(g:Goal,j:Job,message:string){
   if(j.key)card(g,j.key).state='failed'
   log(g,j.owner||'协调服务',message,j.key)
 }
+export function attempts(g:Goal,engine:string){
+  return g.jobs.filter(j=>j.kind==='work'&&j.engine===engine).length
+}
+function eligible(g:Goal,j:Job,a:Agent){
+  return a.engine!==j.handoff?.from&&(!j.requiredEngine||j.requiredEngine===a.engine)&&
+    (!g.automation||attempts(g,a.engine)<g.automation.limit)&&card(g,j.key).spec.skills.every(s=>a.skills.includes(s))
+}
 export function command(g:Goal,action:string){
   ensure(g.phase==='planning'||g.phase==='active','目标已结束')
   if(action==='pause'||action==='resume'){
@@ -73,7 +83,7 @@ export function command(g:Goal,action:string){
       j.state='cancelled'
       if(j.key)card(g,j.key).state=j.kind==='review'?'in_review':'ready'
       queue(g,j.kind,j.key,j.target)
-      if(j.kind==='work')g.jobs.at(-1)!.requiredEngine=j.requiredEngine??j.engine
+      if(j.kind==='work'&&!g.automation?.transfer)g.jobs.at(-1)!.requiredEngine=j.requiredEngine??j.engine
     }
     g.paused=false
     log(g,'你','重新开放中断的作业，已验收部分保持不变')
@@ -90,6 +100,7 @@ export class Store {
     this.root=resolve(dir);mkdirSync(this.root,{recursive:true})
     this.db=new DatabaseSync(join(this.root,'workbench.sqlite'))
     this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, created INTEGER NOT NULL, live INTEGER NOT NULL, request TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL);')
+    this.db.exec("CREATE INDEX IF NOT EXISTS team_runs ON goals(json_extract(body,'$.automation.team'))")
   }
   folder(g:Pick<Goal,'id'>){return join(this.root,'runs',g.id)}
   tx<T>(fn:()=>T):T{
@@ -106,23 +117,27 @@ export class Store {
     return (this.db.prepare('SELECT body FROM goals '+(active?'WHERE live=1 ':'')+'ORDER BY created '+(active?'ASC':'DESC')).all() as Row[]).map(r=>JSON.parse(r.body))
   }
   save(g:Goal){
+    if(g.automation)for(const j of g.jobs){
+      if(j.kind==='work'&&j.state==='queued'&&!g.team!.some(a=>eligible(g,j,a)))
+        failJob(g,j,'匹配成员的接单上限已用完，请在团队项目追加次数后重试')
+    }
     g.updated=Date.now()
     this.db.prepare('UPDATE goals SET live=?,body=? WHERE id=?').run(Number(g.phase==='active'||g.phase==='planning'),JSON.stringify(g),g.id)
   }
   change(id:string,fn:(g:Goal)=>void){
     return this.tx(()=>{const g=this.get(id);fn(g);this.save(g);return g})
   }
-  create(body:Input,request:string=randomUUID()){
+  create(body:Input,request:string=randomUUID(),automation?:Automation){
     ensure(/^[\w-]{8,100}$/.test(request),'请求编号不合法')
     const input=normalize(body)
-    const digest=sha(JSON.stringify(input))
+    const digest=sha(JSON.stringify(automation?{input,automation}:input))
     return this.tx(()=>{
       const old=this.db.prepare('SELECT digest,body FROM goals WHERE request=?').get(request)
       if(old){ensure(old.digest===digest,'相同请求编号对应不同内容');return JSON.parse(String(old.body)) as Goal}
       const team=this.registry.team(input)
       ensure(input.project||team.some(a=>a.skills.some(k=>k!=='code.edit')),'需要选择支持文字任务的执行成员')
       ensure(!input.project||team.some(a=>a.skills.includes('code.edit')),'需要选择至少一个支持 code.edit 的执行成员')
-      const g:Goal={...input,team,id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
+      const g:Goal={...input,team,automation,id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
       log(g,'你','创建目标 · '+g.title)
       queue(g,'plan')
       this.db.prepare('INSERT INTO goals VALUES (?,?,1,?,?,?)').run(g.id,g.created,request,digest,JSON.stringify(g))
@@ -155,13 +170,11 @@ export class Store {
           if(j.state!=='queued')return false
           if(lane.type==='lead')return j.kind!=='work'
           if(j.kind!=='work')return false
-          const skills=card(goal,j.key).spec.skills
-          const candidates=(goal.team??this.registry.team(goal)).filter(a=>
-            this.registry.available(a.engine)&&(!j.requiredEngine||a.engine===j.requiredEngine)&&skills.every(k=>a.skills.includes(k)))
+          const candidates=(goal.team??this.registry.team(goal)).filter(a=>this.registry.available(a.engine)&&eligible(goal,j,a))
           const me=candidates.find(a=>a.engine===lane.engine)
           if(!me)return false
           // Prefer idle, less-used members, then specialists for a matching skill.
-          const count=(id:string)=>goal.jobs.filter(x=>x.kind==='work'&&x.engine===id).length
+          const count=(engine:string)=>attempts(goal,engine)
           return !candidates.some(a=>{
             if(a===me||goals.some(g=>g.jobs.some(x=>x.kind==='work'&&x.state==='running'&&x.engine===a.engine)))return false
             const diff=count(a.engine)-count(me.engine)||a.skills.length-me.skills.length
@@ -199,7 +212,22 @@ export class Store {
       fn(g,j)
     })
   }
-  fail(claim:Claim,why:string){return this.owned(claim,(g,j)=>failJob(g,j,why))}
+  fail(claim:Claim,why:string,transfer=false,help?:string,metrics?:Omit<Reply,'text'>){
+    return this.owned(claim,(g,j)=>{
+      if(metrics)j.replies.push(metrics)
+      failJob(g,j,why)
+      if(!transfer||!g.automation||j.kind!=='work')return
+      j.receipt=sha(why)
+      if(!g.automation.transfer||j.handoff||g.paused||!this.compatible(g))return
+      const handoff={from:claim.engine,reason:help||'上一位成员未能完成，请独立处理本任务。'}
+      if(!g.team!.some(a=>this.registry.available(a.engine)&&eligible(g,{...j,handoff},a)))return
+      j.state='cancelled'
+      card(g,j.key).state='ready'
+      queue(g,'work',j.key)
+      g.jobs.at(-1)!.handoff=handoff
+      log(g,'协调服务','转交其他授权成员 · '+handoff.reason,j.key)
+    })
+  }
   expire(){
     this.tx(()=>{
       for(const g of this.list(true)){

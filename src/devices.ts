@@ -4,7 +4,7 @@ import fastify from 'fastify'
 import { randomBytes } from 'node:crypto'
 import { networkInterfaces } from 'node:os'
 import { card,failJob,type Claim,type Store } from './store.ts'
-import { submitWork,workerPrompt,type EngineLoop } from './engine.ts'
+import { assistance,submitWork,workerPrompt,type EngineLoop } from './engine.ts'
 import { amount } from './clients.ts'
 import { ensure,sha } from './protocol.ts'
 import { certificate } from './certificate.ts'
@@ -30,10 +30,11 @@ export class Devices{
     return this.store.db.prepare("SELECT id,name,adapter,skills,state,seen FROM devices WHERE state!='revoked' ORDER BY rowid").all() as Device[]
   }
   members(){
+    const busy=new Set(this.teams.busy())
     return this.rows().filter(d=>d.state!=='pending').map(d=>{
       const ready=!!this.link&&d.state==='active'&&Date.now()-d.seen<30000
       return {engine:d.id,binding:d.id,kind:'remote' as const,lead:false,skills:JSON.parse(d.skills) as string[],
-        name:d.name+' · '+d.id.slice(-6),version:d.adapter,installed:true,ready,
+        name:d.name+' · '+d.id.slice(-6),busy:busy.has(d.id),version:d.adapter,installed:true,ready,
         status:d.state==='paused'?'已暂停':ready?'在线':'离线'}
     })
   }
@@ -114,6 +115,11 @@ export class Devices{
   }
   result(claim:Claim,body:any){
     const {job,goal}=claim
+    const failure='远程执行失败，请检查设备日志后重试'
+    if(job.receipt){
+      const help=assistance(body.reply?.text)
+      return job.receipt===sha(body.failed===true?failure:help?'请求协助 · '+help:'')
+    }
     if(job.state==='done'){
       const s=card(goal,job.key).submissions.find(x=>x.id===job.id)
       return !!s&&s.content===body.reply?.text
@@ -121,7 +127,7 @@ export class Devices{
     if(job.state==='failed'&&body.failed===true)return job.error==='远程执行失败，请检查设备日志后重试'
     if(job.state!=='running')return false
     let accepted
-    if(body.failed===true)accepted=this.store.fail(claim,'远程执行失败，请检查设备日志后重试')
+    if(body.failed===true)accepted=this.store.fail(claim,failure,true)
     else{
       const r=body.reply
       ensure(typeof r?.text==='string'&&typeof r.session==='string'&&r.session.trim()&&r.session.length<=128,'交差格式错误')

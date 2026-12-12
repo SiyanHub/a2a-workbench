@@ -16,3 +16,11 @@
 #team-feedback:not(:empty){position:sticky;top:68px;z-index:3;background:var(--deep);color:white;padding:10px 14px;border-radius:9px;margin-bottom:14px;overflow-wrap:anywhere}
 @media(min-width:1050px){.team-grid{grid-template-columns:minmax(0,1.5fr) minmax(306px,1fr)}}
 @media(max-width:600px){#team-portal{padding:20px 14px}#team-content h1{font-size:22px}}
+
+.run-workers{display:grid;gap:8px}
+.run-workers label,#team-content label:has(#run-transfer){display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.run-summary{font-weight:500;color:var(--green);background:var(--mint);padding:8px 12px;border-radius:8px}
+.run-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));gap:14px}
+.run-totals b{display:block;font-size:18px;font-weight:600;color:var(--deep);font-variant-numeric:tabular-nums}
+#team-content #run-limit{flex:0 1 80px}
+#team-content [data-run] .row>*{min-width:0}
