@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { Teams } from './teams.ts'
 import fastify from 'fastify'
 import { randomBytes } from 'node:crypto'
 import { networkInterfaces } from 'node:os'
@@ -12,13 +14,14 @@ type Device={id:string;name:string;adapter:string;skills:string;state:'pending'|
 const key=(s:unknown)=>typeof s==='string'&&/^[a-z][a-z0-9._-]{0,31}$/.test(s)
 export class Devices{
   store:Store
+  teams:Teams
   loop:EngineLoop
   link?:Link
   closeServer?:()=>Promise<void>
   changing=false
   invite?:{digest:string;expires:number}
   constructor(store:Store,loop:EngineLoop){
-    this.store=store;this.loop=loop
+    this.store=store;this.loop=loop;this.teams=new Teams(this)
     store.db.exec("CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY, name TEXT,adapter TEXT,skills TEXT,state TEXT,seen INTEGER,secret TEXT UNIQUE)")
     store.registry.hasHub=true
     store.registry.remote=()=>this.members()
@@ -36,6 +39,7 @@ export class Devices{
   }
   status(){
     const busy=new Set(this.store.list(true).flatMap(g=>g.jobs.filter(j=>j.state==='running').map(j=>j.engine)))
+    this.teams.busy().forEach(id=>busy.add(id))
     const addresses=Object.values(networkInterfaces()).flatMap(rows=>(rows??[]).map(r=>r.address)).filter(localAddress)
     const {host,port}=this.link??{}
     return {host,port,addresses:[...new Set([...addresses,'127.0.0.1'])],
@@ -70,6 +74,7 @@ export class Devices{
     this.store.tx(()=>{
       this.store.db.prepare('UPDATE devices SET state=? WHERE id=?').run(state,id)
       if(state!=='revoked')return
+      this.teams.revoke(id)
       for(const g of this.store.list(true)){
         if(!g.workers.includes(id))continue
         // Freeze this authorization set. Never silently switch to an unapproved replacement.
@@ -91,10 +96,11 @@ export class Devices{
     return {id:String(d.id),state:String(d.state)}
   }
   poll(id:string){
+    if(this.teams.busy().includes(id))return {}
     const lane=this.store.registry.remoteLane(id)
     if(!lane)return {}
     const claim=this.store.claim(lane)
-    if(!claim)return {}
+    if(!claim)return this.store.list(true).some(g=>g.jobs.some(j=>j.engine===id&&j.state==='running'))?{}:this.teams.poll(id)
     const {goal,job,token}=claim
     this.loop.refresh(goal.id)
     return {ticket:{goal:goal.id,job:job.id,token},skill:card(goal,job.key).spec.skills[0],prompt:workerPrompt(claim)}
@@ -134,6 +140,26 @@ export class Devices{
       const {cert,key}=certificate(this.store.root,host)
       const api=fastify({https:{cert,key,minVersion:'TLSv1.2'},bodyLimit:180000,requestTimeout:12000,forceCloseConnections:true})
       api.setErrorHandler((_e,_req,res)=>res.code(400).send({error:'请求无效'}))
+      api.addHook('onRequest',async(req,res)=>{
+        const h=req.headers
+        res.headers({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
+          'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; img-src 'self' data:"})
+        if(h.host!==host+':'+this.link?.port||(h.origin&&h.origin!=='https://'+h.host)||
+          (req.method==='POST'&&!h['content-type']?.startsWith('application/json')))return res.code(403).send({})
+      })
+      for(const [url,path,type] of [['/team/','team.html','text/html'],['/team/team.js','team.js','text/javascript'],
+        ['/team/style.css','style.css','text/css'],['/team/team.css','team.css','text/css']]){
+        api.get(url,async(_req,res)=>res.type(type+'; charset=utf-8').send(readFileSync(new URL('../public/'+path,import.meta.url))))
+      }
+      api.post('/team/:action',async(req,res)=>{
+        const {action}=req.params as {action:string}
+        if(action==='join')return this.teams.join(req.body)
+        const who=this.teams.identity(req.headers.authorization)
+        if(!who)return res.code(401).send({error:'请使用新邀请加入项目'})
+        if(action==='download')return res.type('application/zip').send(await this.teams.archive(who.team))
+        try{return this.teams.member(who,action,req.body)}
+        catch(e){return res.code(400).send({error:e instanceof Error?e.message.slice(0,120):'操作失败'})}
+      })
       api.post('/pair',async req=>this.pair(req.body))
       for(const path of ['poll','renew','submit']){
         api.post('/'+path,async(req,res)=>{
@@ -142,6 +168,9 @@ export class Devices{
           const {id,state}=device
           if(path==='poll')return state==='active'?{state,...this.poll(id)}:{state}
           const body=req.body as any
+          if(typeof body?.ticket?.goal==='string'&&body.ticket.goal.startsWith('team-')){
+            return state!=='pending'&&this.teams.result(id,body.ticket,path,body)?{ok:true}:res.code(409).send({})
+          }
           const claim=this.ticket(id,body?.ticket)
           if(!claim||state==='pending')return res.code(409).send({})
           const ok=path==='renew'
@@ -161,6 +190,7 @@ export class Devices{
   async close(){
     ensure(!this.changing,'连接状态切换中')
     this.invite=undefined
+    this.teams.invites.clear()
     this.link=undefined
     const close=this.closeServer
     this.closeServer=undefined

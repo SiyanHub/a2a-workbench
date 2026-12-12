@@ -5,7 +5,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&
 const memberName=id=>esc(goal?.team?.find(a=>a.engine===id)?.name??clients.find(a=>a.engine===id)?.name??id)
 const skillName=k=>esc(new Map([['text.extract','资料提取'],['text.analyze','分析判断'],['text.compose','撰写合成'],['code.edit','代码修改']]).get(k)??k)
 const skillList=skills=>skills.map(skillName).join(' · ')
-const pages={board:['columns-3','任务看板'],files:['folder-open','成果库'],connect:['cable','本机连接'],devices:['monitor-smartphone','设备管理']}
+const pages={board:['columns-3','任务看板'],teams:['users','团队项目'],files:['folder-open','成果库'],connect:['cable','本机连接'],devices:['monitor-smartphone','设备管理']}
 const stage={ready:'待领取',blocked:'等前置',running:'执行中',in_review:'待验收',accepted:'已通过',failed:'需处理',cancelled:'已取消'}
 const phase={approval:'待审批',rolledBack:'已回滚',active:'执行中',planning:'拆解中',delivered:'已交付',cancelled:'已取消',paused:'已暂停',failed:'需处理'}
 const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false})
@@ -191,6 +191,13 @@ function connections(){
 }
 function render(){
   nav()
+  if(view==='teams'){
+    if(!$('#team-root')){
+      $('#main').innerHTML='<div id="team-root"></div>'
+      teamPage($('#team-root'),api,()=>token)
+    }
+    ticks();return
+  }
   $('#main').innerHTML=view==='board'?board(goal):view==='files'?files():view==='devices'?devicePanel():connections()
   if($('#drawer').open)detail()
   ticks()

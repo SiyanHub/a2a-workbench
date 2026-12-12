@@ -30,6 +30,11 @@ function projectPayload(){
   try{tests=JSON.parse($('#project-tests').value.trim()||'[]')}catch{throw Error('请检查测试用例的 JSON 格式')}
   return {files:selectedFiles,tests}
 }
+async function readSources(files,count=0){
+  if(files.length+count>12||files.some(f=>f.size>64000))throw Error('文件太大或数量超过 12')
+  return Promise.all(files.map(async f=>({path:f.name,editable:false,
+    content:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer())})))
+}
 document.addEventListener('DOMContentLoaded',()=>{
   $('#coding').onchange=e=>{$('#project-input').hidden=!e.target.checked}
   $('#project-list').oninput=e=>{
@@ -46,9 +51,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     const files=[...e.target.files],generation=fileGeneration
     e.target.value=''
     try{
-      if(files.length+selectedFiles.length>12||files.some(f=>f.size>64000))throw Error('文件太大或数量超过 12')
-      const added=await Promise.all(files.map(async f=>({path:f.name,editable:false,
-        content:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(await f.arrayBuffer())})))
+      const added=await readSources(files,selectedFiles.length)
       if(generation!==fileGeneration)return
       if([...selectedFiles,...added].reduce((n,f)=>n+f.content.length,0)>16000)throw Error('文件合计超过 16000 字符')
       selectedFiles.push(...added)

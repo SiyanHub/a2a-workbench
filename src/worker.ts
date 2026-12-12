@@ -7,6 +7,7 @@ import { inspect } from './clients.ts'
 import { available } from './local.ts'
 import { LinkError,parseInvite,post,type Assignment,type Registration } from './link.ts'
 
+const manual=process.argv[3]==='--manual'
 const root=resolve(process.env.A2A_HOME||'.local')
 const config=join(root,'worker.json')
 const outbox=join(root,'worker-result.json')
@@ -34,7 +35,7 @@ async function pair(){
   if(!/^device-[a-f0-9]{24}$/.test(id)||!/^[\w-]{43}$/.test(token))throw Error('设备凭据无效')
   writeFileSync(config,JSON.stringify({...link,engine,binding:agent.binding,id,token}),{mode:0o600,flag:'wx'})
   console.log('等待工作台确认 · 核对编号 '+id.slice(-6)+' · '+agent.name+' · '+link.host)
-  console.log('确认授权后运行 npm run worker -- run，开始自动领取文字任务。')
+  console.log('确认授权后运行 npm run worker -- run，开始自动接单，可追加 --manual 逐单确认。')
 }
 async function execute(link:Registration,task:Assignment){
   const control=new AbortController()
@@ -56,11 +57,19 @@ async function execute(link:Registration,task:Assignment){
   let payload:object
   try{
     if(!registry.get(link.engine)?.skills.includes(task.skill)||typeof task.prompt!=='string')throw Error('任务能力不匹配')
+    if(manual){
+      const reader=createInterface({input:process.stdin,output:process.stdout})
+      try{
+        console.log(JSON.stringify(task.prompt).replace(/[\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,''))
+        const answer=await reader.question('是否使用本机模型额度接单？输入 y 接受，其他输入退回：',{signal})
+        if(answer.trim().toLowerCase()!=='y')throw Error('已退回')
+      }finally{reader.close()}
+    }
     const reply=await registry.call({engine:link.engine,skill:task.skill,prompt:task.prompt,signal,cwd:join(root,'worker')})
     if(!reply.session||reply.session.length>128||reply.text.length>24000||!reply.text.trim())throw Error('回复不符合提交要求')
     payload={ticket:task.ticket,reply}
   }catch{
-    console.warn('执行中断或失败，请检查本机连接及额度')
+    console.warn(manual?'本单拒绝、中断或执行失败，已停止处理':'执行中断或失败，请检查本机连接及额度')
     payload={ticket:task.ticket,failed:true}
   }finally{clearInterval(timer)}
   if(invalid||stop.signal.aborted)return
@@ -95,7 +104,7 @@ async function run(){
       }
       const task=await post(link,'/poll',{},link.token,stop.signal)
       delay=1000
-      report(task.state==='active'?'已连接 · 自动接单中':task.state==='paused'?'工作台已暂停接单':'等待工作台授权')
+      report(task.state==='active'?(manual?'已连接 · 逐单确认':'已连接 · 自动接单中'):task.state==='paused'?'工作台已暂停接单':'等待工作台授权')
       if(task.ticket){await execute(link,task);continue}
       await sleep(2500,undefined,{signal:stop.signal})
     }catch(error){
@@ -110,8 +119,8 @@ async function run(){
 try{
   mkdirSync(root,{recursive:true})
   if(process.argv[2]==='pair')await pair()
-  else if(process.argv[2]==='run')await run()
-  else throw Error('使用 pair <执行端标识> <设备名> 配对，使用 run 自动领取任务')
+  else if(process.argv[2]==='run'&&(process.argv.length===3||manual&&process.argv.length===4))await run()
+  else throw Error('使用 pair <执行端标识> <设备名> 配对，使用 run 自动领取或 run --manual 逐单确认')
 }catch(e){
   console.error(e instanceof Error?e.message:'Worker 运行失败')
   process.exitCode=1

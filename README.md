@@ -1,6 +1,6 @@
 # A2A Workbench · 通用多 Agent 协作系统
 
-项目协作版 v0.6.0 · 2026-12-12
+团队协作版 v0.7.0 · 2026-12-12
 
 输入目标和资料，主 Agent 拆解任务、审核提交并安排返工，执行成员按能力并行领取任务，最后交付 Markdown 或经用户审批的项目 ZIP。你可以在看板上查阅每次提交、审核理由和引用。本机管理页面支持单用户操作，可以额外连接可信局域网内的 Worker。当前使用项目自己的设备接口，尚未接入外部 A2A 协议服务。
 
@@ -10,12 +10,14 @@
 
 **修改小型项目**　在「新建目标」勾选「代码修改」，上传文件、标记可改范围并填写同步函数测试。工作台在独立 Git 副本中保存原版和候选分支。查看[项目修改、审批和回滚](docs/08-项目修改与审批.md)。
 
+**团队项目**　在「团队项目」创建独立副本，邀请协作者和只读访客。可以让成员领取任务，也能把文件分配给已配对的 Agent。负责人检查差异和测试结果，逐项批准合并。查看[邀请、权限和多人合并](docs/09-团队项目.md)。
+
 ## 首次安装
 
 已在 Windows 上验证。请准备 Node.js 24.12 或更高版本，代码项目和相关测试还需要 Git。首次启用设备连接及运行设备测试需要 OpenSSL 3 或更高版本。默认运行真实任务还需安装并登录 Codex CLI。
 
 ```powershell
-git clone -b feat/project-workspaces-v0.6 https://github.com/SiyanHub/a2a-workbench.git
+git clone -b feat/team-collaboration-v0.7 https://github.com/SiyanHub/a2a-workbench.git
 cd a2a-workbench
 npm.cmd ci --ignore-scripts
 npm.cmd run doctor

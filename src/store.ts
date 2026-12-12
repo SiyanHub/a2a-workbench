@@ -91,7 +91,7 @@ export class Store {
     this.db=new DatabaseSync(join(this.root,'workbench.sqlite'))
     this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, created INTEGER NOT NULL, live INTEGER NOT NULL, request TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL);')
   }
-  folder(g:Goal){return join(this.root,'runs',g.id)}
+  folder(g:Pick<Goal,'id'>){return join(this.root,'runs',g.id)}
   tx<T>(fn:()=>T):T{
     this.db.exec('BEGIN IMMEDIATE')
     try{const value=fn();this.db.exec('COMMIT');return value}

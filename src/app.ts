@@ -44,14 +44,15 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   app.setErrorHandler((error:Error,_req,reply)=>reply.code(400).send({error:error.message.slice(0,320)}))
   for(const [url,path,type] of [
     ['/','../public/index.html','text/html; charset=utf-8'],['/ui.js','../public/ui.js','text/javascript; charset=utf-8'],
+    ['/team.js','../public/team.js','text/javascript; charset=utf-8'],['/team.css','../public/team.css','text/css'],
     ['/projects.js','../public/projects.js','text/javascript; charset=utf-8'],
     ['/style.css','../public/style.css','text/css; charset=utf-8'],['/icons.js','../node_modules/lucide/dist/umd/lucide.min.js','text/javascript']
   ]){
     app.get(url,async(_req,reply)=>reply.type(type).send(readFileSync(new URL(path,import.meta.url))))
   }
-  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.6.0'}))
+  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.7.0'}))
   app.post('/api/stop',async(_req,reply)=>{
-    if(store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
+    if(devices.teams.busy().length||store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
       return reply.code(409).send({error:'当前有任务在运行，请先暂停并等待在途调用结束，或在看板停止目标。'})
     setImmediate(()=>{void app.close()})
     return {ok:true}
@@ -73,6 +74,14 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
     else if(action==='withdraw')devices.invite=undefined
     else devices.control(id,action)
     return devices.status()
+  })
+  const teams=devices.teams
+  app.get('/api/teams',async()=>teams.list())
+  app.post('/api/teams',async req=>teams.create(req.body))
+  app.post('/api/teams/:id/:action',async(req,reply)=>{
+    const {id,action}=req.params as {id:string;action:string}
+    if(action==='download')return reply.type('application/zip').send(await teams.archive(id))
+    return teams.owner(id,action,req.body)
   })
   app.get('/api/goals',async()=>store.list().map(g=>({id:g.id,title:g.title,phase:g.phase,created:g.created,
     updated:g.updated,project:!!g.project,rolledBack:!!g.workspace?.rollback,paused:g.paused,failed:g.jobs.some(j=>j.state==='failed'),count:g.cards.length,accepted:g.cards.filter(c=>c.state==='accepted').length})))

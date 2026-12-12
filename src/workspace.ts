@@ -9,7 +9,7 @@ import { changes,passed,testProject,type Project,type Workspace } from './projec
 export class Repository{
   dir:string
   env:NodeJS.ProcessEnv
-  constructor(store:Store,goal:Goal){
+  constructor(store:Store,goal:Pick<Goal,'id'>){
     this.dir=join(store.folder(goal),'project.git')
     this.env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!k.toUpperCase().startsWith('GIT_')))
     Object.assign(this.env,{GIT_DIR:this.dir,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:process.platform==='win32'?'NUL':'/dev/null',

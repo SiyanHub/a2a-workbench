@@ -14,8 +14,9 @@ $manual = Get-ChildItem -LiteralPath (Join-Path $root 'docs') -Filter '07-*.md' 
 Copy-Item -LiteralPath $manual.FullName -Destination (Join-Path $stage 'README.md')
 @{name='a2a-worker';version=$version;type='module';private=$true;scripts=@{worker='node src/worker.ts'}} |
   ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'package.json') -Encoding ascii
-foreach ($action in 'pair','run'){
-  @('@echo off','setlocal','cd /d "%~dp0"','chcp 65001 >nul',"node src\worker.ts $action",'pause') |
+foreach ($action in 'pair','run','manual'){
+  $command = if ($action -eq 'manual') { 'run --manual' } else { $action }
+  @('@echo off','setlocal','cd /d "%~dp0"','chcp 65001 >nul',"node src\worker.ts $command",'pause') |
     Set-Content -LiteralPath (Join-Path $stage "$action.cmd") -Encoding ascii
 }
 $archive = Join-Path $dist "A2A-Worker-$version.zip"
