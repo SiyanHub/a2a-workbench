@@ -4,9 +4,9 @@ import type { Invoke } from '../src/clients.ts'
 import { buildPlan, sample, plannerSchema } from '../src/protocol.ts'
 export const plan={
   tasks:[
-    {key:'progress',title:'归纳进展',instruction:'汇总进展',dependsOn:[],criteria:['进展须有出处']},
-    {key:'risks',title:'归纳风险',instruction:'汇总风险',dependsOn:[],criteria:['风险须有出处']},
-    {key:'result',title:'合成',instruction:'交付中文文档',dependsOn:['progress','risks'],criteria:['保留来源']}
+    {key:'progress',skill:'text.extract',title:'归纳进展',instruction:'汇总进展',dependsOn:[],criteria:['进展须有出处']},
+    {key:'risks',skill:'text.analyze',title:'归纳风险',instruction:'汇总风险',dependsOn:[],criteria:['风险须有出处']},
+    {key:'result',skill:'text.compose',title:'合成',instruction:'交付中文文档',dependsOn:['progress','risks'],criteria:['保留来源']}
   ],finalKey:'result',goalChecks:['覆盖已知事实']
 }
 export const built=buildPlan('goal',sample,JSON.stringify(plan))

@@ -4,13 +4,15 @@ import { join, delimiter, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 export const engines = ['codex','claude'] as const
-export type Engine = typeof engines[number]
-export const names = {codex:'Codex', claude:'Claude Code'}
-export type Call = { engine:Engine; prompt:string; schema?:object; signal:AbortSignal; cwd:string }
-export type Reply = { text:string; session:string; model?:string; tokens?:number; elapsed:number }
+export type Engine = string
+type Cli = typeof engines[number]
+export const names:Record<string,string> = {codex:'Codex', claude:'Claude Code'}
+export type Call = { engine:Engine; skill?:string; prompt:string; schema?:object; signal:AbortSignal; cwd:string }
+export type Reply = { text:string; session:string; model?:string; tokens?:number; costUsd?:number; elapsed:number }
 export type Invoke = (call:Call)=>Promise<Reply>
 
 export function binary(engine:Engine) {
+  if(!engines.includes(engine as Cli))throw Error('未知 CLI')
   const override = process.env['A2A_'+engine.toUpperCase()+'_BIN']
   if (override && isAbsolute(override)) return override
   const npmRoot = join(process.env.APPDATA || '', 'npm','node_modules')
@@ -77,6 +79,15 @@ function clientError(engine:Engine, detail:string) {
   return new Error(names[engine]+' · '+reason)
 }
 
+export function amount(value:unknown){
+  return typeof value==='number'&&Number.isFinite(value)&&value>=0?value:undefined
+}
+function tokenCount(usage:any,cache=false){
+  const values=[usage?.input_tokens,usage?.output_tokens]
+  if(cache)values.push(usage?.cache_creation_input_tokens??0,usage?.cache_read_input_tokens??0)
+  return values.every(x=>Number.isSafeInteger(x)&&x>=0)?values.reduce((a,b)=>a+b,0):undefined
+}
+
 export function decode(engine:Engine, output:Output, elapsed:number):Reply {
   const {code,out,err}=output
   if(engine==='claude'){
@@ -84,9 +95,9 @@ export function decode(engine:Engine, output:Output, elapsed:number):Reply {
     try{row=JSON.parse(out)}catch{throw clientError(engine,out+err)}
     if(code!==0||row.is_error||row.subtype!=='success'||!row.result?.trim())throw clientError(engine,out+err)
     return {text:row.result.trim(),session:row.session_id||'',model:Object.keys(row.modelUsage||{})[0],
-      tokens:(row.usage?.input_tokens||0)+(row.usage?.output_tokens||0),elapsed}
+      tokens:tokenCount(row.usage,true),costUsd:amount(row.total_cost_usd),elapsed}
   }
-  let text='',session='',detail='',done=false,tokens=0
+  let text='',session='',detail='',done=false,tokens:number|undefined
   for(const line of out.split(/\r?\n/)){
     if(!line.trim())continue
     let row
@@ -94,7 +105,7 @@ export function decode(engine:Engine, output:Output, elapsed:number):Reply {
     if(row.type==='thread.started')session=row.thread_id
     if(row.type==='item.completed' && row.item?.type==='agent_message')text=row.item.text
     if(row.type==='error'||row.type==='turn.failed')detail+=JSON.stringify(row)
-    if(row.type==='turn.completed'){done=true;tokens=(row.usage?.input_tokens||0)+(row.usage?.output_tokens||0)}
+    if(row.type==='turn.completed'){done=true;tokens=tokenCount(row.usage)}
   }
   if(code!==0||!done||!text?.trim())throw clientError(engine,detail+err)
   return {text:text.trim(),session,tokens,elapsed}

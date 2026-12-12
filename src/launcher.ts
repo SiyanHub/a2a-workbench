@@ -37,7 +37,7 @@ async function main(){
   console.log('本机工作台 '+address)
   if(action==='mixed'){
     const health=await request('clients/enable-claude',{},(await request('init')).token)
-    if(!health.every((c:any)=>c.ready))throw new Error('两个客户端都需要先登录，请在「本机连接」查看。')
+    if(!sample.workers.every(engine=>health.some((c:any)=>c.engine===engine&&c.ready)))throw new Error('两个客户端都需要先登录，请在「本机连接」查看。')
     const result=await request('goals',{...sample,title:'双客户端联调 · 本周项目简报',requestId:crypto.randomUUID()},(await request('init')).token)
     console.log('任务已开始，打开看板查看结果。编号 '+result.id)
   }

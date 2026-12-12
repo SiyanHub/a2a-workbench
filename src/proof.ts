@@ -36,6 +36,8 @@ export function proof(g:Goal){
         missing.push(key+' 缺少验收证据 '+condition.id)
       else checked++
     }
+    if(g.team&&!g.team.some(a=>a.engine===last.engine&&task.spec.skills.every(k=>a.skills.includes(k))))
+      missing.push(key+' 成员缺少任务要求的能力')
     executed.add(last.engine)
   }
   if(g.phase!=='delivered'||!g.cards.length||g.cards.length!==g.plan?.tasks.length)missing.push('尚未完整交付')
@@ -44,4 +46,18 @@ export function proof(g:Goal){
     workersCovered,verified:missing.length===0&&workersCovered,issues:missing,checksWithQuotes:checked,
     tasks:g.cards.length,finishedSteps:jobs.length,recordedSessions:new Set(jobs.flatMap(j=>j.replies.map(r=>r.session)).filter(Boolean)).size,
     elapsedMs:g.updated-g.created,description:'核对当前记录中角色、提交、哈希、依赖、会话与验收引用。该检查不验证外部服务商身份或业务结论。'}
+}
+
+// Totals cover recorded responses only. Unknown prices are never treated as free.
+export function usage(g:Goal){
+  return [...new Set([g.lead,...g.workers])].map(engine=>{
+    const jobs=g.jobs.filter(j=>j.engine===engine)
+    const replies=jobs.flatMap(j=>j.replies)
+    const total=(key:'tokens'|'costUsd')=>{
+      const values=replies.map(r=>r[key]).filter((v):v is number=>v!==undefined)
+      return {known:values.length,value:values.length?values.reduce((a,b)=>a+b,0):null}
+    }
+    return {engine,replies:replies.length,elapsedMs:replies.reduce((sum,r)=>sum+r.elapsed,0),
+      tokens:total('tokens'),costUsd:total('costUsd'),incomplete:jobs.filter(j=>j.state!=='done').length}
+  })
 }

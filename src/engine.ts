@@ -1,5 +1,5 @@
-import { invoke,type Invoke } from './clients.ts'
-import { acceptedInputs,card,current,command,lanes,log,queue,Store,unlock,type Claim,type Goal } from './store.ts'
+import { type Invoke } from './clients.ts'
+import { acceptedInputs,card,current,command,log,queue,Store,unlock,type Claim,type Goal } from './store.ts'
 import { buildPlan,decision,ensure,plannerSchema,planPrompt,reviewerSchema,reviewPrompt,sha,workPrompt } from './protocol.ts'
 
 export class EngineLoop {
@@ -9,11 +9,12 @@ export class EngineLoop {
   timer?:NodeJS.Timeout
   running=false
   onChange:(g:Goal)=>void
-  constructor(store:Store,call:Invoke=invoke,onChange:(g:Goal)=>void=()=>{}){
+  constructor(store:Store,call:Invoke=store.registry.call,onChange:(g:Goal)=>void=()=>{}){
     this.store=store;this.call=call;this.onChange=onChange
   }
   start(){
     if(this.running)return
+    this.store.checkBindings()
     this.running=true
     this.timer=setInterval(()=>this.pump(),1600)
     this.pump()
@@ -35,7 +36,7 @@ export class EngineLoop {
     if(work.some(g=>g.jobs.some(j=>j.state==='running'&&j.until!<=Date.now()))){
       this.store.expire();work.forEach(g=>this.refresh(g.id))
     }
-    for(const lane of lanes){
+    for(const lane of this.store.registry.lanes){
       if(this.active.has(lane.name))continue
       if(!work.some(g=>!g.paused && g.jobs.some(j=>j.state==='queued'&&(lane.type==='lead'?j.kind!=='work':j.kind==='work'))))continue
       const claim=this.store.claim(lane)
@@ -62,7 +63,7 @@ export class EngineLoop {
     const heart=setInterval(()=>{if(!store.renew(claim))controller.abort()},15000)
     const run=async (prompt:string,schema?:object)=>{
       signal.throwIfAborted()
-      const {text,...metrics}=await this.call({engine,prompt,schema,signal,cwd:store.folder(goal)})
+      const {text,...metrics}=await this.call({engine,prompt,schema,signal,skill:job.kind==='work'?card(goal,job.key).spec.skills[0]:undefined,cwd:store.folder(goal)})
       signal.throwIfAborted()
       ensure(store.owned(claim,(_g,j)=>{j.replies.push(metrics)}),'旧的执行权已失效')
       return text
@@ -79,7 +80,8 @@ export class EngineLoop {
     }
     try{
       if(job.kind==='plan'){
-        const built=await structured(plannerSchema,hint=>planPrompt(goal,hint),s=>buildPlan(goal.id,goal,s))
+        const skills=[...new Set((goal.team??store.registry.team(goal)).flatMap(a=>a.skills))]
+        const built=await structured(plannerSchema,hint=>planPrompt(goal,hint,skills),s=>buildPlan(goal.id,goal,s,skills))
         store.finish(claim,(g,j)=>{
           ensure(g.phase==='planning'&&!g.plan,'计划已发布')
           g.plan=built.plan;g.finalKey=built.finalKey;g.phase='active'
@@ -92,7 +94,7 @@ export class EngineLoop {
       const c=card(goal,job.key),last=current(c),upstream=acceptedInputs(goal,c)
       const isFinal=goal.finalKey===job.key
       const checks=isFinal?[...c.spec.checks,...goal.plan!.goalChecks]:c.spec.checks
-      const context={objective:goal.objective,source:goal.source,task:{title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
+      const context={objective:goal.objective,source:goal.source,task:{skills:c.spec.skills,title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
       if(job.kind==='work'){
         const text=await run(workPrompt({...context,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined},isFinal))
         ensure(text.trim().length>0&&text.length<=24000,'交付物为空或超出 24000 字')

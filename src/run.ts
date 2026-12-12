@@ -1,19 +1,24 @@
 import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { inspectAll,engines,type Engine } from './clients.ts'
+import { engines } from './clients.ts'
+import { Registry } from './agents.ts'
 import { Store } from './store.ts'
 import { EngineLoop } from './engine.ts'
 import { sample } from './protocol.ts'
 
 const config=process.argv[2]||'codex'
-if(!['codex','claude','mixed'].includes(config))throw new Error('选择 codex、claude 或 mixed')
-const needed:Engine[]=config==='mixed'?[...engines]:[config as Engine]
-const states=await inspectAll(needed.includes('claude'))
+const dir=resolve(process.env.A2A_HOME||'.local')
+const registry=new Registry(dir)
+const lead=config==='mixed'?'codex':config
+const workers=config==='mixed'?[...engines]:process.argv.length>3?process.argv.slice(3):[lead]
+registry.team({lead,workers})
+const needed=[lead,...workers]
+const states=await registry.health(needed.includes('claude'))
 for(const h of states){
-  if(needed.includes(h.engine)&&!h.ready)throw new Error(h.engine+' '+h.status+'，请先完成客户端登录')
+  if(needed.includes(h.engine)&&!h.ready)throw new Error(h.name+' '+h.status+'，请检查本机连接')
 }
-const store=new Store(resolve('.local'))
-const goal=store.create({...sample,title:(config==='mixed'?'双客户端联调':'单客户端联调')+' · 本周项目简报',lead:needed[0],workers:needed})
+const store=new Store(dir)
+const goal=store.create({...sample,title:'本机联调 · 本周项目简报',lead,workers})
 console.log('GOAL',goal.id)
 let offset=0
 const loop=new EngineLoop(store)

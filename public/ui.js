@@ -2,7 +2,9 @@
 const $=s=>document.querySelector(s)
 const icon=name=>`<i data-lucide="${name}" aria-hidden="true"></i>`
 const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]))
-const initials={codex:'Codex',claude:'Claude Code'}
+const memberName=id=>esc(goal?.team?.find(a=>a.engine===id)?.name??clients.find(a=>a.engine===id)?.name??id)
+const skillName=k=>esc(new Map([['text.extract','资料提取'],['text.analyze','分析判断'],['text.compose','撰写合成']]).get(k)??k)
+const skillList=skills=>skills.map(skillName).join(' · ')
 const pages={board:['columns-3','任务看板'],files:['folder-open','成果库'],connect:['cable','本机连接']}
 const stage={ready:'待领取',blocked:'等前置',running:'执行中',in_review:'待验收',accepted:'已通过',failed:'需处理',cancelled:'已取消'}
 const phase={active:'执行中',planning:'拆解中',delivered:'已交付',cancelled:'已取消',paused:'已暂停',failed:'需处理'}
@@ -38,7 +40,7 @@ function markdown(text){
 function nav(){
   $('#nav').innerHTML=Object.entries(pages).map(([k,[ic,t]])=>btn(k,t,ic,'navlink '+(view===k?'selected':''))).join('')
   $('#recent').innerHTML=ids.slice(0,18).map(item=>`<button data-goal="${item.id}" class="recent ${view==='board'&&item.id===goal?.id?'chosen':''}">${tag(state(item),'')}<span>${esc(item.title)}</span></button>`).join('')||'<small>还没有目标</small>'
-  $('#clients').innerHTML=clients.map(c=>`<button class="person" data-do="connect">${logo(c.engine)}<span>${initials[c.engine]}</span><small class="${c.ready?'ok':'warn'}">${c.ready?'已登录':esc(c.status)}</small></button>`).join('')||'<small>检测客户端中…</small>'
+  $('#clients').innerHTML=clients.map(c=>`<button class="person" data-do="connect">${logo(c.engine)}<span>${esc(c.name)}</span><small class="${c.ready?'ok':'warn'}">${esc(c.status)}</small></button>`).join('')||'<small>检测客户端中…</small>'
   $('#location').textContent=pages[view][1]
 }
 function labelOf(g,c){
@@ -86,16 +88,26 @@ function kanban(g){
     return `<section class="lane"><h3>${tag(statuses[0],name)}<small>${col.length}</small></h3>
       ${col.map(c=>`<button class="ticket" data-key="${c.spec.key}">
       <div class="row"><small>任务 ${g.cards.indexOf(c)+1}</small>${tag(c.state,stage[c.state])}</div>
-      <strong>${esc(c.spec.title)}</strong><p>${esc(c.spec.instruction)}</p>
+      <strong>${esc(c.spec.title)}</strong><p>${esc(c.spec.instruction)}</p><small>所需能力 · ${skillList(c.spec.skills)}</small>
       ${c.spec.dependsOn.length?'<small>前置任务 · '+c.spec.dependsOn.map(k=>g.cards.findIndex(p=>p.spec.key===k)+1).join('、')+'</small>':''}
       <div class="row">${labelOf(g,c)}${icon('chevron-right')}</div></button>`).join('')||'<div class="laneempty">暂无任务</div>'}
     </section>`
   }).join('')}</div>`
 }
+function usagePanel(g){
+  const metric=(m,count,format)=>m.value==null?'未提供':format(m.value)+(m.known<count?'（部分）':'')
+  return `<section class="panel usage"><div class="row panelhead"><h2>成员用量</h2><small>按已返回的会话累计</small></div>
+    <div class="usageGrid">${g.usage.map(a=>`<div class="meter"><h3>${logo(a.engine)} ${memberName(a.engine)}</h3>
+      <div class="row"><small>响应 / 累计耗时</small><span>${a.replies} 次 / ${(a.elapsedMs/1000).toFixed(2)} s</span></div>
+      <div class="row"><small>Token</small><span>${metric(a.tokens,a.replies,n=>n.toLocaleString())}</span></div>
+      <div class="row"><small>费用（USD）</small><span>${metric(a.costUsd,a.replies,n=>Number(n.toPrecision(6)).toString())}</span></div>
+      ${a.incomplete?'<small>含 '+a.incomplete+' 项未完成作业，用量可能不完整</small>':''}</div>`).join('')}</div>
+    <small>仅统计客户端返回的用量，未提供的费用无法估算。并行调用时间分别累计。</small></section>`
+}
 function history(g){
   const jobs=g.jobs.filter(j=>j.started)
-  const evidence=g.proof?`<div class="row proof ${g.proof.verified?'hint':'warning'}"><span>运行核对 · ${g.proof.acceptedWorkerEngines.map(k=>initials[k]).join('、')} 实际交差 · ${g.proof.recordedSessions} 个会话 · ${g.proof.checksWithQuotes} 条验收引用 ${g.proof.verified?'已核对':'，部分记录需要确认'}</span>${download(g.id,'verification.json','核对报告','link')}</div>`:''
-  return evidence+`<div class="overview"><section class="panel">
+  const evidence=g.proof?`<div class="row proof ${g.proof.verified?'hint':'warning'}"><span>运行核对 · ${g.proof.acceptedWorkerEngines.map(memberName).join('、')} 实际交差${g.proof.workersCovered?'':'（部分成员未参与最终版本）'} · ${g.proof.recordedSessions} 个会话 · ${g.proof.checksWithQuotes} 条验收引用 ${g.proof.verified?'已核对':'，部分记录需要确认'}</span>${download(g.id,'verification.json','核对报告','link')}</div>`:''
+  return evidence+usagePanel(g)+`<div class="overview"><section class="panel">
     <div class="row panelhead"><h2>操作记录</h2>${download(g.id,'record.json','下载记录','link')}</div>${activity(g,true)}</section>
     <section class="panel calls"><div class="panelhead"><h2>执行会话</h2></div>
     ${jobs.map(j=>`<div class="call"><div class="row">${esc(j.owner)}<small>${({plan:'拆解',work:'执行',review:'验收'})[j.kind]}</small></div>
@@ -113,7 +125,7 @@ function board(g){
   const done=g.phase==='delivered',terminal=done||g.phase==='cancelled',fail=g.jobs.filter(j=>j.state==='failed')
   const controls=done?download(g.id,'delivery.md','下载成果','button primary'):terminal?btn('reuse','重新发起','rotate-ccw'):btn(g.paused?'resume':'pause',g.paused?'继续':'暂停',g.paused?'play':'pause')+btn('cancel','停止','square','button quiet')
   return `<div class="headline"><div><div class="titleline"><h1>${esc(g.title)}</h1>${tag(state(g),phase[state(g)])}</div>
-    <div class="info"><span>${logo(g.lead)}${initials[g.lead]} · 主 Agent</span><span>${icon('calendar-days')}${date(g.created)}</span>
+    <div class="info"><span>${logo(g.lead)}${memberName(g.lead)} · 主 Agent</span><span>${icon('calendar-days')}${date(g.created)}</span>
     <span>${icon('clock-3')}<span id="elapsed">${duration((terminal?g.updated:Date.now())-g.created)}</span></span></div></div>
     <div class="actions">${controls}</div></div>
     <p class="brief">${esc(g.objective)}</p>
@@ -128,15 +140,19 @@ function files(){
 }
 function connections(){
   return `<div class="row"><h1>本机连接</h1>${btn('refresh','刷新状态','refresh-cw')}</div>
-  <p class="brief">工作台调用这台电脑上已安装的命令行客户端。登录在对应工具内完成，工作台不保存密码和密钥。</p>
+  <p class="brief">可使用本机命令行客户端，或在数据目录的 agents.json 注册星瑶和本机 HTTP 成员，重启后生效。</p>
   <div class="connect">${clients.map(c=>{
+    const skills='<p class="skillList">'+skillList(c.skills)+'</p>'
+    if(c.kind!=='cli')return `<section class="panel"><div class="row"><h2>${logo(c.engine)}${esc(c.name)}</h2>${tag(c.ready?'accepted':'failed',c.status)}</div>
+      <p>${esc(c.version)} · 仅执行 · 新建目标时手动选择</p>${skills}
+      <div class="hint">${c.kind==='xingyao'?'星瑶纯对话会保存资料并可能引用记忆，请使用独立数据目录。单轮最多 5200 字节。':'本机 HTTP 服务会收到任务资料，请只选择可信的执行端。'}</div></section>`
     const cli=c.engine==='claude'?'claude.cmd auth login':'codex.cmd login'
-    return `<section class="panel"><div class="row"><h2>${logo(c.engine)}${initials[c.engine]}</h2>${tag(c.ready?'accepted':'failed',c.status)}</div>
-      <p>${esc(c.version||'找不到客户端')}</p>
-      ${c.status==='未启用'?'<p>本次工作台仅使用 Codex。启用后才会检查此客户端的登录状态。</p>'+btn('enable-claude','启用并检查登录','plug'):c.ready?'<div class="hint">可以担任主 Agent 或执行成员。实际可用性取决于账号额度与网络。</div>':c.installed?'<p>在本机 PowerShell 中运行，完成登录后刷新状态。</p><div class="cmd"><code>'+cli+'</code><button class="icon" data-copy="'+cli+'" aria-label="复制登录命令">'+icon('copy')+'</button></div>':'<p>安装客户端后重新检测。</p>'}
+    return `<section class="panel"><div class="row"><h2>${logo(c.engine)}${esc(c.name)}</h2>${tag(c.ready?'accepted':'failed',c.status)}</div>
+      <p>${esc(c.version||'客户端版本未检测')}</p>${skills}
+      ${c.status==='未启用'?'<p>Claude Code 默认关闭。启用后才会检查此客户端的登录状态。</p>'+btn('enable-claude','启用并检查登录','plug'):c.ready?'<div class="hint">可以担任主 Agent 或执行成员。实际可用性取决于账号额度与网络。</div>':c.installed?'<p>在本机 PowerShell 中运行，完成登录后刷新状态。</p><div class="cmd"><code>'+cli+'</code><button class="icon" data-copy="'+cli+'" aria-label="复制登录命令">'+icon('copy')+'</button></div>':'<p>安装客户端后重新检测。</p>'}
       </section>`
   }).join('')}</div><section class="panel limits"><h2>运行范围</h2>
-  <p>当前支持拆分文字任务、按依赖自动领取、提交 Markdown、逐项验收与定向返工。每次调用使用独立会话，不授予模型修改工程或执行外部操作的能力。</p>
+  <p>当前支持拆分文字任务、按依赖自动领取、提交 Markdown、逐项验收与定向返工。内置客户端禁用工具。扩展成员的权限和数据保留策略由对应服务管理。</p>
   <p>目标、资料和相关成果会提交至所选客户端的模型服务并使用对应额度。记录存放在本机项目的 .local 目录。请仅提交允许这些服务处理的资料。</p></section>`
 }
 function render(){
@@ -153,7 +169,7 @@ function detail(){
   const checks=[...c.spec.checks,...(goal.finalKey===c.spec.key?goal.plan.goalChecks:[])]
   const deps=c.spec.dependsOn.map(k=>goal.cards.find(t=>t.spec.key===k))
   $('#drawer').innerHTML=`<div class="row"><div class="row">${tag(c.state,stage[c.state])}${labelOf(goal,c)}</div><button data-do="close" class="icon" aria-label="关闭详情">${icon('x')}</button></div>
-    <h2>${esc(c.spec.title)}</h2><p>${esc(c.spec.instruction)}</p>
+    <h2>${esc(c.spec.title)}</h2><small>所需能力 · ${skillList(c.spec.skills)}</small><p>${esc(c.spec.instruction)}</p>
     ${deps.length?'<h3>前置任务</h3>'+deps.map(t=>`<button class="link dep" data-key="${t.spec.key}">${esc(t.spec.title)} ${esc(s?.inputs?.find(i=>i.key===t.spec.key)?.id?' · 已引用':' · '+stage[t.state])} ${icon('arrow-up-right')}</button>`).join(''):''}
     <div class="row"><h3>提交成果</h3><span class="actions">${c.submissions.map((x,i)=>`<button class="ver ${s===x?'sel':''}" data-ver="${i}">v${x.version}</button>`).join('')}</span></div>
     ${s?`<div class="paper document">${markdown(s.content)}</div><small>${esc(s.author)} · ${date(s.at)} · SHA-256 ${s.sha256.slice(0,12)}…</small>`:'<p>等待本次提交。</p>'}
@@ -185,12 +201,13 @@ async function create(reuse){
   $('#goal-form').reset()
   formId=crypto.randomUUID()
   $('#form-error').textContent=''
-  $('#lead').innerHTML=clients.map(c=>`<option value="${c.engine}" ${c.ready?'':'disabled'}>${initials[c.engine]}${c.ready?'':' · '+esc(c.status)}</option>`).join('')
-  $('#workers').innerHTML=clients.map(c=>`<label title="${esc(c.status)}"><input type="checkbox" name="member" value="${c.engine}" ${c.ready?'checked':'disabled'}>${initials[c.engine]}</label>`).join('')
-  const ready=clients.filter(c=>c.ready)
+  $('#lead').innerHTML=clients.filter(c=>c.lead).map(c=>`<option value="${c.engine}" ${c.ready?'':'disabled'}>${esc(c.name)}${c.ready?'':' · '+esc(c.status)}</option>`).join('')
+  $('#workers').innerHTML=clients.map(c=>`<label title="${esc(c.status)}"><input type="checkbox" name="member" value="${c.engine}" ${c.ready?(c.kind==='cli'?'checked':''):'disabled'}>${esc(c.name)}${c.kind==='cli'?'':' · '+skillList(c.skills)}</label>`).join('')
+  const ready=clients.filter(c=>c.ready&&c.lead)
   if(ready.length)$('#lead').value=ready[0].engine
   $('#submit').disabled=!ready.length
-  $('#notice').textContent=(!ready.length?'请先到「本机连接」完成登录。':ready.length===1?'当前仅 '+initials[ready[0].engine]+' 已登录，会用独立会话执行。':'')+' 任务资料会提交给所选模型服务，使用其现有额度。每项最多自动返工 2 次。'
+  $('#notice').textContent=(!ready.length?'请先到「本机连接」完成登录。':ready.length===1?'当前仅 '+ready[0].name+' 已登录，会用独立会话执行。':'')+' 任务资料会提交给所选模型服务，使用其现有额度。每项最多自动返工 2 次。'
+  if(clients.some(c=>c.kind!=='cli'))$('#notice').textContent+=' 勾选本机扩展将发送完整资料。星瑶可能保存和引用记忆，请使用专用实例。'
   if(reuse&&goal)fill(goal)
   $('#compose').showModal()
 }

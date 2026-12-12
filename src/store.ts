@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync, renameSync } from 'node:fs'
 import { join,resolve } from 'node:path'
 import { ensure,normalize,sha,type Input,type Plan,type Task,type decision } from './protocol.ts'
-import { names,type Engine,type Reply } from './clients.ts'
-import { proof } from './proof.ts'
+import { type Engine,type Reply } from './clients.ts'
+import { Registry,type Agent,type Lane } from './agents.ts'
+import { proof,usage } from './proof.ts'
 
 export type Submission={
   id:string;version:number;author:string;engine:Engine;content:string;sha256:string;at:number
@@ -20,10 +21,10 @@ export type Job={
 }
 export type Goal=Input & {
   id:string;created:number;updated:number;phase:'planning'|'active'|'delivered'|'cancelled';paused:boolean
-  plan?:Plan;finalKey?:string;cards:Card[];jobs:Job[];events:Event[]
+  team?:Agent[];plan?:Plan;finalKey?:string;cards:Card[];jobs:Job[];events:Event[]
 }
 export type Claim={goal:Goal;job:Job;engine:Engine;token:string}
-export type Lane={name:string;type:'lead'|'worker';engine:Engine;spare?:boolean}
+export type { Lane } from './agents.ts'
 const ttl=60000
 const id=()=> 'g'+randomUUID().replaceAll('-','')
 export const current=(c:Card)=>c.submissions.at(-1)
@@ -71,7 +72,7 @@ export function command(g:Goal,action:string){
       j.state='cancelled'
       if(j.key)card(g,j.key).state=j.kind==='review'?'in_review':'ready'
       queue(g,j.kind,j.key,j.target)
-      if(j.kind==='work')g.jobs.at(-1)!.requiredEngine=j.engine
+      if(j.kind==='work')g.jobs.at(-1)!.requiredEngine=j.requiredEngine??j.engine
     }
     g.paused=false
     log(g,'你','重新开放中断的作业，已验收部分保持不变')
@@ -80,9 +81,11 @@ export function command(g:Goal,action:string){
 
 type Row={body:string}
 export class Store {
+  registry:Registry
   db:DatabaseSync
   root:string
   constructor(dir:string){
+    this.registry=new Registry(dir)
     this.root=resolve(dir);mkdirSync(this.root,{recursive:true})
     this.db=new DatabaseSync(join(this.root,'workbench.sqlite'))
     this.db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS goals (id TEXT PRIMARY KEY, created INTEGER NOT NULL, live INTEGER NOT NULL, request TEXT UNIQUE NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL);')
@@ -115,32 +118,50 @@ export class Store {
     return this.tx(()=>{
       const old=this.db.prepare('SELECT digest,body FROM goals WHERE request=?').get(request)
       if(old){ensure(old.digest===digest,'相同请求编号对应不同内容');return JSON.parse(String(old.body)) as Goal}
-      const g:Goal={...input,id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
+      const g:Goal={...input,team:this.registry.team(input),id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
       log(g,'你','创建目标 · '+g.title)
       queue(g,'plan')
       this.db.prepare('INSERT INTO goals VALUES (?,?,1,?,?,?)').run(g.id,g.created,request,digest,JSON.stringify(g))
       return g
     })
   }
+  compatible(g:Goal){
+    return (g.team??[]).every(a=>this.registry.get(a.engine)?.binding===a.binding)
+  }
+  checkBindings(){
+    for(const goal of this.list(true)){
+      if(this.compatible(goal))continue
+      this.change(goal.id,g=>{
+        for(const job of g.jobs)if(job.state==='queued')failJob(g,job,'成员配置已改变，请恢复原配置并重启后重试')
+      })
+    }
+  }
   claim(lane:Lane):Claim|undefined{
+    if(!this.registry.lanes.some(l=>l.engine===lane.engine&&l.type===lane.type&&l.name===lane.name&&l.spare===lane.spare))return
     return this.tx(()=>{
       const goals=this.list(true)
       if(goals.some(g=>g.jobs.some(j=>j.state==='running'&&j.owner===lane.name)))return
       for(const goal of goals){
-        if(goal.paused)continue
+        if(goal.paused||!this.compatible(goal))continue
         if(lane.type==='lead'?goal.lead!==lane.engine:!goal.workers.includes(lane.engine)||(lane.spare&&goal.workers.length>1))continue
-        const job=goal.jobs.find(j=>j.state==='queued'&&(!j.requiredEngine||j.requiredEngine===lane.engine)&&(lane.type==='lead'?j.kind!=='work':j.kind==='work'))
+        const job=goal.jobs.find(j=>{
+          if(j.state!=='queued')return false
+          if(lane.type==='lead')return j.kind!=='work'
+          if(j.kind!=='work')return false
+          const skills=card(goal,j.key).spec.skills
+          const candidates=(goal.team??this.registry.team(goal)).filter(a=>
+            (!j.requiredEngine||a.engine===j.requiredEngine)&&skills.every(k=>a.skills.includes(k)))
+          const me=candidates.find(a=>a.engine===lane.engine)
+          if(!me)return false
+          // Prefer idle, less-used members, then specialists for a matching skill.
+          const count=(id:string)=>goal.jobs.filter(x=>x.kind==='work'&&x.engine===id).length
+          return !candidates.some(a=>a!==me&&
+            !goals.some(g=>g.jobs.some(x=>x.kind==='work'&&x.state==='running'&&x.engine===a.engine))&&
+            (count(a.engine)<count(me.engine)||(count(a.engine)===count(me.engine)&&a.skills.length<me.skills.length)))
+        })
         if(!job)continue
         const c=card(goal,job.key)
         if(job.kind==='work'){
-          // When two providers are allowed, rotate even if the plan happens to be serial.
-          // The other lane must actually be free. Never reserve a card for an occupied lane.
-          if(goal.workers.length>1&&!job.requiredEngine){
-            const counts=(engine:Engine)=>goal.jobs.filter(j=>j.kind==='work'&&j.engine===engine).length
-            const other=goal.workers.find(engine=>engine!==lane.engine)!
-            const occupied=goals.some(g=>g.jobs.some(j=>j.kind==='work'&&j.state==='running'&&j.engine===other))
-            if(!occupied && counts(other)<counts(lane.engine))continue
-          }
           ensure(c.state==='ready' && c.submissions.length+1===job.revision,'领取版本不符')
           acceptedInputs(goal,c)
           c.state='running'
@@ -198,12 +219,8 @@ export class Store {
       write('delivery.md',result.content)
       write('verification.json',json(proof(g)))
     }
-    write('record.json',json(g))
+    write('record.json',json({...g,usage:usage(g)}))
   }
   close(){this.db.close()}
 }
-export const lanes:Lane[]=(['codex','claude'] as Engine[]).flatMap(engine=>[
-  {engine,name:names[engine]+' · 主 Agent',type:'lead'},
-  {engine,name:names[engine]+' · 01',type:'worker'},
-  {engine,name:names[engine]+' · 02',type:'worker',spare:true}
-] as Lane[])
+export const lanes=new Registry().lanes

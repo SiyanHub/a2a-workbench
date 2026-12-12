@@ -1,0 +1,16 @@
+[
+  {
+    "engine": "xingyao",
+    "kind": "xingyao",
+    "name": "星瑶专用实例",
+    "port": 4318,
+    "skills": ["text.extract"]
+  },
+  {
+    "engine": "analyst",
+    "kind": "http",
+    "name": "本机分析员",
+    "port": 4889,
+    "skills": ["text.analyze"]
+  }
+]

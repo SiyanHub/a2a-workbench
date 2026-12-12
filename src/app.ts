@@ -3,14 +3,14 @@ import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ServerResponse } from 'node:http'
-import { inspectAll,invoke,type Invoke } from './clients.ts'
+import { inspectAll,type Invoke } from './clients.ts'
 import { normalize,sample } from './protocol.ts'
 import { Store,card,current,type Goal } from './store.ts'
 import { EngineLoop } from './engine.ts'
-import { proof } from './proof.ts'
+import { proof,usage } from './proof.ts'
 
 function publicGoal(g:Goal){
-  return {...g,proof:g.phase==='delivered'?proof(g):undefined,jobs:g.jobs.map(({token,...job})=>job)}
+  return {...g,usage:usage(g),proof:g.phase==='delivered'?proof(g):undefined,jobs:g.jobs.map(({token,...job})=>job)}
 }
 export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspectAll;port?:number}={}){
   const app=fastify({logger:false,bodyLimit:160000,requestTimeout:30000})
@@ -20,9 +20,9 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   const token=randomBytes(32).toString('hex')
   const observers=new Set<ServerResponse>()
   const notify=(g:Goal)=>{for(const res of observers)res.write('data: '+g.id+'\n\n')}
-  const loop=new EngineLoop(store,options.call||invoke,notify)
+  const loop=new EngineLoop(store,options.call??store.registry.call,notify)
   let includeClaude=false
-  const health=()=>options.health?options.health():inspectAll(includeClaude)
+  const health=()=>store.registry.health(includeClaude,options.health)
   let status:Awaited<ReturnType<typeof health>>|undefined,probe:ReturnType<typeof health>|undefined,checked=0
   async function clients(fresh=false){
     if(status&&!fresh&&Date.now()-checked<60000)return status
@@ -45,7 +45,7 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   ]){
     app.get(url,async(_req,reply)=>reply.type(type).send(readFileSync(new URL(path,import.meta.url))))
   }
-  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.3.0'}))
+  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.4.0'}))
   app.post('/api/stop',async(_req,reply)=>{
     if(store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
       return reply.code(409).send({error:'当前有任务在运行，请先暂停并等待在途调用结束，或在看板停止目标。'})
@@ -72,9 +72,10 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   })
   app.post('/api/goals',async(req,reply)=>{
     const input=normalize(req.body)
-    const health=await clients()
+    store.registry.team(input)
+    const health=await clients(true)
     const missing=health.find(s=>!s.ready&&(input.workers.includes(s.engine)||s.engine===input.lead))
-    if(missing)return reply.code(409).send({error:missing.engine+' '+missing.status+'，完成登录后刷新连接状态'})
+    if(missing)return reply.code(409).send({error:missing.name+' '+missing.status+'，请检查本机连接后刷新状态'})
     const request=(req.body as {requestId?:string}).requestId
     if(!request)throw new Error('缺少 requestId')
     const goal=store.create(input,request)
@@ -83,8 +84,9 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   })
   app.post('/api/goals/:id/:action',async(req)=>{
     const {id,action}=req.params as {id:string;action:string}
-    if(action==='retry'){
+    if(action==='retry'||action==='resume'){
       const goal=store.get(id)
+      if(!store.compatible(goal))throw Error('成员配置已改变，请恢复原配置并重启')
       const missing=(await clients(true)).find(c=>!c.ready&&(goal.workers.includes(c.engine)||goal.lead===c.engine))
       if(missing)throw new Error(missing.engine+' '+missing.status)
     }

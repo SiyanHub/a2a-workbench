@@ -1,8 +1,9 @@
+import { createServer } from 'node:http'
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { join,resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtempSync,mkdirSync,readFileSync } from 'node:fs'
+import { mkdtempSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs'
 import { createApp } from '../src/app.ts'
 import { simulated } from './fixture.ts'
 const live=process.argv.includes('--live')
@@ -10,6 +11,16 @@ const dir=mkdtempSync(join(tmpdir(),'a2a-browser-'))
 const shots=resolve('.local/screens')
 mkdirSync(shots,{recursive:true})
 const port=live?4737:4773
+const extension=createServer((req,res)=>{
+  assert.equal(req.url,'/health')
+  res.end(JSON.stringify({engine:'extractor',ready:true}))
+})
+if(!live){
+  await new Promise<void>(resolve=>extension.listen(0,'127.0.0.1',resolve))
+  const address=extension.address()
+  assert(address&&typeof address==='object')
+  writeFileSync(join(dir,'agents.json'),JSON.stringify([{engine:'extractor',kind:'http',name:'本机摘录员',port:address.port,skills:['text.extract']}]))
+}
 const app=live?null:createApp(dir,{port,call:simulated(1),health:async()=>[
   {engine:'codex',installed:true,ready:true,status:'已登录',version:'mock'},
   {engine:'claude',installed:true,ready:true,status:'已登录',version:'mock'}
@@ -30,6 +41,9 @@ try{
     await action('new')
     await action('example')
     assert.equal(await page.locator('[name=member]:checked').count(),2)
+    assert.equal(await page.locator('[name=member]').count(),3)
+    assert.equal(await page.locator('[value=extractor]').isChecked(),false)
+    assert.equal(await page.locator('#lead option').count(),2)
     await page.locator('#name').fill('模拟与安全 <img src=x onerror="alert(1)">')
     await page.locator('#source').fill('样例 <script>alert(1)</script>')
     await click('#submit')
@@ -58,6 +72,10 @@ try{
     assert(await page.locator('#drawer .criterion.pass').count()>0)
     await page.keyboard.press('Escape')
     await action('history')
+    if(!live){
+      assert.equal(await page.locator('.meter').count(),2)
+      assert((await page.locator('.usage').innerText()).includes('未提供'))
+    }
     await check()
     await action('source')
     await check()
@@ -68,6 +86,14 @@ try{
     const overflow=await page.locator('#compose').evaluate(el=>el.scrollWidth>el.clientWidth+1)
     assert(!overflow,'表单超出边界 '+width)
     await page.keyboard.press('Escape')
+    if(!live){
+      if(width<=1030)await action('menu')
+      await action('connect')
+      await check()
+      assert((await page.locator('.skillList').first().innerText()).includes('资料提取'))
+      if(width<=1030)await action('menu')
+      await action('board')
+    }
     console.log('OK viewport',width)
   }
   await page.setViewportSize({width:1360,height:920})
@@ -90,4 +116,4 @@ try{
   await page.locator('.filecard').waitFor()
   assert.deepEqual(errors,[])
   console.log('OK '+(live?'live read-only':'mock submit')+' / evidence / downloads / files / connections')
-}finally{await browser.close();if(app)await app.close()}
+}finally{await browser.close();if(app){extension.close();await app.close()}}
