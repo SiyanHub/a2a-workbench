@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="/style.css">
 <link rel="icon" href="data:,">
 <script src="/icons.js" defer></script>
+<script src="/projects.js" defer></script>
 <script src="/ui.js" defer></script>
 </head>
 <body>
@@ -38,13 +39,23 @@
 <dialog id="compose">
   <form id="goal-form">
     <div class="row"><h2>新建目标</h2><button type="button" data-do="close" class="icon" aria-label="关闭"><i data-lucide="x"></i></button></div>
+    <div class="projectMode"><label><input id="coding" type="checkbox"> 代码修改 · 独立项目副本</label><button type="button" class="link" data-do="repair-example">填入修复示例</button></div>
     <div class="row"><label for="name">目标名称</label><button class="link" type="button" data-do="example"><i data-lucide="sparkles"></i>填入周报示例</button></div>
     <input id="name" maxlength="80" placeholder="例如，本周项目简报">
     <label for="objective">想要什么成果？</label>
-    <textarea id="objective" required maxlength="4000" rows="3" placeholder="说明任务、交付要求和验收条件。当前支持文本和 Markdown。"></textarea>
+    <textarea id="objective" required maxlength="4000" rows="3" placeholder="说明任务、交付要求和验收条件。请写明交付要求和验收标准。"></textarea>
     <div class="row"><label for="source">参考资料 <small>可选</small></label><button type="button" class="link" data-do="import"><i data-lucide="file-up"></i>导入文本</button></div>
     <input id="file" type="file" accept=".txt,.csv,.md,.json" hidden>
     <textarea id="source" maxlength="24000" rows="4" placeholder="粘贴本次任务所需的文字资料，最多 24000 字。"></textarea>
+    <section id="project-input" hidden>
+      <div class="row"><label for="project-files">项目文件</label><button type="button" class="link" data-do="pick-files">添加文件</button></div>
+      <input id="project-files" type="file" multiple accept=".js,.ts,.json,.css,.html,.md,.txt" hidden>
+      <small>勾选可改文件，其他文件只读。最多 12 个，合计 16000 字符。可编辑相对路径。</small>
+      <div id="project-list"></div>
+      <label for="project-tests">同步函数测试 · JSON 数组</label>
+      <textarea id="project-tests" rows="3" spellcheck="false" placeholder='[{"path":"price.ts","fn":"price","args":[100,20],"expected":80}]'></textarea>
+      <small>留空只检查文件格式和语法。所选成员会收到全部文件与用例，请先移除敏感信息。</small>
+    </section>
     <div class="assign"><div><label for="lead">主 Agent · 拆解与验收</label><select id="lead"></select></div>
       <div><label>执行成员 · 自动领取</label><div id="workers"></div></div>
     </div>

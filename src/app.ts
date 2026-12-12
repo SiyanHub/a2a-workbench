@@ -6,6 +6,7 @@ import type { ServerResponse } from 'node:http'
 import { inspectAll,type Invoke } from './clients.ts'
 import { normalize,sample } from './protocol.ts'
 import { Store,card,current,type Goal } from './store.ts'
+import { Repository,decideProject } from './workspace.ts'
 import { Devices } from './devices.ts'
 import { EngineLoop } from './engine.ts'
 import { proof,usage } from './proof.ts'
@@ -14,7 +15,7 @@ function publicGoal(g:Goal){
   return {...g,usage:usage(g),proof:g.phase==='delivered'?proof(g):undefined,jobs:g.jobs.map(({token,...job})=>job)}
 }
 export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspectAll;port?:number}={}){
-  const app=fastify({logger:false,bodyLimit:160000,requestTimeout:30000})
+  const app=fastify({logger:false,bodyLimit:360000,requestTimeout:30000})
   const store=new Store(dir)
   const port=options.port||4737
   const hosts=['127.0.0.1:'+port,'localhost:'+port]
@@ -43,11 +44,12 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   app.setErrorHandler((error:Error,_req,reply)=>reply.code(400).send({error:error.message.slice(0,320)}))
   for(const [url,path,type] of [
     ['/','../public/index.html','text/html; charset=utf-8'],['/ui.js','../public/ui.js','text/javascript; charset=utf-8'],
+    ['/projects.js','../public/projects.js','text/javascript; charset=utf-8'],
     ['/style.css','../public/style.css','text/css; charset=utf-8'],['/icons.js','../node_modules/lucide/dist/umd/lucide.min.js','text/javascript']
   ]){
     app.get(url,async(_req,reply)=>reply.type(type).send(readFileSync(new URL(path,import.meta.url))))
   }
-  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.5.0'}))
+  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.6.0'}))
   app.post('/api/stop',async(_req,reply)=>{
     if(store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
       return reply.code(409).send({error:'当前有任务在运行，请先暂停并等待在途调用结束，或在看板停止目标。'})
@@ -73,7 +75,7 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
     return devices.status()
   })
   app.get('/api/goals',async()=>store.list().map(g=>({id:g.id,title:g.title,phase:g.phase,created:g.created,
-    updated:g.updated,paused:g.paused,failed:g.jobs.some(j=>j.state==='failed'),count:g.cards.length,accepted:g.cards.filter(c=>c.state==='accepted').length})))
+    updated:g.updated,project:!!g.project,rolledBack:!!g.workspace?.rollback,paused:g.paused,failed:g.jobs.some(j=>j.state==='failed'),count:g.cards.length,accepted:g.cards.filter(c=>c.state==='accepted').length})))
   app.get('/api/goals/:id',async req=>publicGoal(store.get((req.params as any).id)))
   app.get('/api/events',async(req,reply)=>{
     reply.hijack()
@@ -95,6 +97,12 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
     loop.refresh(goal.id);loop.pump()
     return {id:goal.id}
   })
+  app.post('/api/goals/:id/project/:action',async req=>{
+    const {id,action}=req.params as {id:string;action:string}
+    const result=await decideProject(store,id,action,(req.body as {commit:string}).commit)
+    loop.refresh(id)
+    return {phase:result.phase}
+  })
   app.post('/api/goals/:id/:action',async(req)=>{
     const {id,action}=req.params as {id:string;action:string}
     if(action==='retry'||action==='resume'){
@@ -109,6 +117,14 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   app.get('/api/goals/:id/download/:file',async(req,reply)=>{
     const {id,file}=req.params as {id:string;file:string}
     const goal=store.get(id)
+    if(goal.workspace&&['original.zip','project.zip','changes.patch'].includes(file)){
+      const w=goal.workspace
+      const repo=new Repository(store,goal)
+      if(file==='project.zip'&&!w.applied||file==='changes.patch'&&!w.candidate)return reply.code(404).send({error:'版本不可用'})
+      const content=file==='changes.patch'?Buffer.from(w.candidate!.diff):await repo.raw(['archive','--format=zip',
+        file==='original.zip'?w.base:w.rollback??w.applied!])
+      return reply.header('Content-Disposition','attachment; filename="'+file+'"').type('application/octet-stream').send(content)
+    }
     if(file==='delivery.md'&&goal.phase==='delivered'&&current(card(goal,goal.finalKey!))){
       store.export(goal)
     }else if(file==='record.json'||(file==='plan.json'&&goal.plan)||(file==='verification.json'&&goal.phase==='delivered'))store.export(goal)

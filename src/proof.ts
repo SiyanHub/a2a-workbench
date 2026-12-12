@@ -9,7 +9,7 @@ export function proof(g:Goal){
   const validCalls=jobs.filter(j=>j.replies.length&&j.replies.at(-1)?.session)
   const plan=jobs.find(j=>j.kind==='plan')
   if(!plan||plan.engine!==g.lead||!g.plan)missing.push('缺少主 Agent 的计划')
-  if(validCalls.length!==jobs.length)missing.push('部分调用未取得会话编号')
+  if(validCalls.length!==jobs.filter(j=>!j.automatic).length)missing.push('部分调用未取得会话编号')
   let checked=0
   for(const task of g.cards){
     const last=task.submissions.at(-1)
@@ -41,8 +41,14 @@ export function proof(g:Goal){
     executed.add(last.engine)
   }
   if(g.phase!=='delivered'||!g.cards.length||g.cards.length!==g.plan?.tasks.length)missing.push('尚未完整交付')
+  if(g.project){
+    const final=g.cards.find(t=>t.spec.key===g.finalKey)?.submissions.at(-1)
+    const w=g.workspace
+    if(!w?.candidate||w.applied!==w.candidate.commit||w.candidate.submission!==final?.id||
+      w.candidate.digest!==final.sha256||!final.tests?.length||!final.tests.every(t=>t.pass))missing.push('项目提交、审批或测试记录不完整')
+  }
   const workersCovered=g.workers.every(w=>executed.has(w))
-  return {goalId:g.id,lead:g.lead,workers:g.workers,acceptedWorkerEngines:[...executed],
+  return {projectCommit:g.workspace?.applied,rolledBackBy:g.workspace?.rollback,goalId:g.id,lead:g.lead,workers:g.workers,acceptedWorkerEngines:[...executed],
     workersCovered,verified:missing.length===0&&workersCovered,issues:missing,checksWithQuotes:checked,
     tasks:g.cards.length,finishedSteps:jobs.length,recordedSessions:new Set(jobs.flatMap(j=>j.replies.map(r=>r.session)).filter(Boolean)).size,
     elapsedMs:g.updated-g.created,description:'核对当前记录中角色、提交、哈希、依赖、会话与验收引用。该检查不验证外部服务商身份或业务结论。'}

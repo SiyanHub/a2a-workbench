@@ -1,6 +1,6 @@
 {
   "name": "a2a-workbench",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -15,16 +15,18 @@
     "test:ui": "node tests/browser.ts",
     "test:xingyao": "node tests/xingyao.ts",
     "test:transport": "node tests/claude-transport.ts",
+    "demo:offline": "node tests/project-demo.ts",
     "demo": "node src/run.ts"
   },
   "dependencies": {
     "ajv": "^8.20.0",
     "fastify": "^5.12.9",
-    "lucide": "^0.577.0"
+    "lucide": "^0.577.0",
+    "quickjs-emscripten": "0.31.0",
+    "typescript": "5.9"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
-    "playwright-core": "^1.66.0",
-    "typescript": "5.9"
+    "playwright-core": "^1.66.0"
   }
 }

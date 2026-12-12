@@ -12,7 +12,7 @@ import { parseInvite,post,type Invite } from '../src/link.ts'
 import { card,current } from '../src/store.ts'
 import { sample } from '../src/protocol.ts'
 import { proof } from '../src/proof.ts'
-import { simulated } from './fixture.ts'
+import { simulated,repairMock,repairInput } from './fixture.ts'
 
 const temp=()=>mkdtempSync(join(tmpdir(),'workbench-devices-'))
 async function start(dir=temp(),port=0){
@@ -157,4 +157,36 @@ test('独立 Worker 进程离线接单，断网保存交差，重启后重发且
   assert.equal(current(card(g,'progress'))?.engine,id)
   assert(proof(g).verified)
   assert(!readFileSync(join(store.folder(g),'record.json'),'utf8').includes(token))
+})
+
+test('远端只领取授权的代码卡，错误实现被退回，协调端测试与审批不可跳过',async t=>{
+  const {app,devices,store,loop}=createApp(temp(),{call:repairMock()})
+  await app.ready()
+  t.after(()=>app.close())
+  await devices.open('127.0.0.1',0)
+  const link=parseInvite(devices.issue().code)
+  const {id,token}=await post(link,'/pair',{code:link.code,name:'修复节点',adapter:'fixture',skills:['code.edit']})
+  devices.control(id,'approve')
+  await post(link,'/poll',{},token)
+  const g=store.create({...repairInput,workers:['codex',id]})
+  loop.pump()
+  const ready=()=>store.get(g.id).cards.some(c=>c.spec.key==='result'&&c.state==='ready')
+  for(const n of [1,2]){
+    await waitFor(ready)
+    const task=await post(link,'/poll',{},token)
+    assert.equal(task.skill,'code.edit')
+    assert(task.prompt.includes('price.ts'))
+    if(n===2)assert(task.prompt.includes('实际 99'))
+    const content=n===1?'export function price(){return 99}':'export function price(n:number,d:number){return n-d}'
+    const text=JSON.stringify({summary:'修复折扣',files:[{path:'price.ts',content}]})
+    await post(link,'/submit',{ticket:task.ticket,reply:{session:'remote-'+n,text}},token)
+  }
+  await waitFor(()=>store.get(g.id).phase==='approval')
+  const done=store.get(g.id)
+  const versions=card(done,'result').submissions
+  assert.equal(versions[0].tests?.at(-1)?.pass,false)
+  assert.equal(versions[1].tests?.at(-1)?.pass,true)
+  assert.equal(versions[1].engine,id)
+  assert(!done.workspace?.applied)
+  await assert.rejects(post(link,'/api/goals/'+g.id+'/project/approve',{commit:done.workspace?.candidate?.commit},token),/404/)
 })

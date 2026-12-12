@@ -9,7 +9,7 @@ export const textSkills=['text.compose','text.extract','text.analyze']
 export type Agent={engine:string;name:string;skills:string[];lead:boolean;kind:'cli'|'remote'|Local['kind'];binding:string}
 export type Lane={name:string;type:'lead'|'worker';engine:string;spare?:boolean}
 export const builtin:Agent[]=engines.map(engine=>({
-  engine,name:names[engine],skills:[...textSkills],lead:true,kind:'cli',binding:engine
+  engine,name:names[engine],skills:[...textSkills,'code.edit'],lead:true,kind:'cli',binding:engine
 }))
 export function loadAgents(dir:string){
   const file=join(dir,'agents.json')

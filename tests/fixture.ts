@@ -33,3 +33,30 @@ export const simulated=(rejects=0):Invoke=>{
     return {text,session:'fake-'+(++session),elapsed:4}
   }
 }
+
+export const repairInput={...sample,workers:['codex'],title:'修复折扣计算',source:'',objective:'修复折扣计算。折扣金额应从原价中扣除。',
+  project:{files:[{path:'price.ts',editable:true,content:'export function price(n:number,discount:number){return n+discount}\n'},
+    {path:'说明.md',editable:false,content:'保留这份说明\n'}],tests:[{path:'price.ts',fn:'price',args:[100,20],expected:80}]}}
+export function repairMock(failFirst=false):Invoke{
+  const base=simulated()
+  let count=0
+  return async input=>{
+    const result=await base(input)
+    if(input.schema===plannerSchema){
+      const coding=structuredClone(plan)
+      Object.assign(coding.tasks[0],{title:'分析价格公式',instruction:'找出折扣计算错误',criteria:['引用原始公式']})
+      Object.assign(coding.tasks[1],{title:'核对边界用例',instruction:'分析折扣输入和期望输出',criteria:['指出原有结果偏差']})
+      Object.assign(coding.tasks[2],{title:'修复 price 函数',instruction:'提交修复后的完整文件',skill:'code.edit',criteria:['使用减法计算']})
+      coding.goalChecks=['保留 price 函数签名']
+      result.text=JSON.stringify(coding)
+    }else if(!input.schema&&!input.prompt.includes('综合上游分析完成代码修改')){
+      result.text='原公式 n+discount 会把折扣加到原价上。100 减去 20 应得到 80。'
+    }
+    if(input.prompt.includes('综合上游分析完成代码修改')){
+      const invalid=failFirst&&count++===0
+      result.text=JSON.stringify({summary:'修正价格',files:[{path:'price.ts',
+        content:invalid?'export function price(){return 99}':'export function price(n:number,discount:number){return n-discount}\n'}]})
+    }
+    return result
+  }
+}

@@ -5,7 +5,7 @@ import { join,resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync,mkdirSync,readFileSync,writeFileSync } from 'node:fs'
 import { createApp } from '../src/app.ts'
-import { simulated } from './fixture.ts'
+import { simulated,repairMock } from './fixture.ts'
 const live=process.argv.includes('--live')
 const dir=mkdtempSync(join(tmpdir(),'a2a-browser-'))
 const shots=resolve('.local/screens')
@@ -21,7 +21,8 @@ if(!live){
   assert(address&&typeof address==='object')
   writeFileSync(join(dir,'agents.json'),JSON.stringify([{engine:'extractor',kind:'http',name:'本机摘录员',port:address.port,skills:['text.extract']}]))
 }
-const app=live?null:createApp(dir,{port,call:simulated(1),health:async()=>[
+const textMock=simulated(1),codingMock=repairMock(true)
+const app=live?null:createApp(dir,{port,call:input=>input.prompt.includes('price.ts')?codingMock(input):textMock(input),health:async()=>[
   {engine:'codex',installed:true,ready:true,status:'已登录',version:'mock'},
   {engine:'claude',installed:true,ready:true,status:'已登录',version:'mock'}
 ]}).app
@@ -130,6 +131,35 @@ try{
   await action('files')
   await click('.library button')
   await page.locator('.filecard').waitFor()
+  if(!live){
+    await action('new')
+    await action('repair-example')
+    await page.locator('#project-files').setInputFiles({name:'notes.txt',mimeType:'text/plain',buffer:Buffer.from('<img src=x>')})
+    await page.locator('.sourceRow').nth(2).waitFor()
+    assert.equal(await page.locator('.sourceRow input:checked').count(),1)
+    assert.equal(await page.locator('.sourceRow img').count(),0)
+    await click('#submit')
+    await page.locator('.headline .approval').waitFor({timeout:25000})
+    assert((await page.locator('.diff').innerText()).includes('n-discount'))
+    assert.equal(await page.locator('.testGrid section').count(),2)
+    for(const width of [1440,390,320]){
+      await page.setViewportSize({width,height:900})
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),'代码审批页面超宽 '+width)
+      if(width!==390)await page.screenshot({path:join(shots,'approval-'+width+'.png'),fullPage:true})
+    }
+    await page.reload()
+    await page.locator('.headline .approval').waitFor()
+    page.once('dialog',d=>d.accept())
+    await action('approve')
+    await page.locator('.headline .delivered').waitFor()
+    const zip=page.waitForEvent('download')
+    await click('.headline a[download]')
+    assert.equal((await zip).suggestedFilename(),'project.zip')
+    page.once('dialog',d=>d.accept())
+    await action('rollback')
+    await page.locator('.headline .rolledBack').waitFor()
+    console.log('OK project upload / diff / approval / ZIP / rollback')
+  }
   assert.deepEqual(errors,[])
   console.log('OK '+(live?'live read-only':'mock submit')+' / evidence / downloads / files / connections')
 }finally{await browser.close();if(app){extension.close();await app.close()}}

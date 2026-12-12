@@ -5,23 +5,24 @@ import { join,resolve } from 'node:path'
 import { ensure,normalize,sha,type Input,type Plan,type Task,type decision } from './protocol.ts'
 import { type Engine,type Reply } from './clients.ts'
 import { Registry,type Agent,type Lane } from './agents.ts'
+import type { Report,Workspace } from './project.ts'
 import { proof,usage } from './proof.ts'
 
 export type Submission={
   id:string;version:number;author:string;engine:Engine;content:string;sha256:string;at:number
-  inputs:{key:string;id:string;sha256:string}[];audit?:ReturnType<typeof decision>
+  tests?:Report;inputs:{key:string;id:string;sha256:string}[];audit?:ReturnType<typeof decision>
 }
 type Card={spec:Task;state:'blocked'|'ready'|'running'|'in_review'|'accepted'|'failed'|'cancelled';submissions:Submission[]}
 type Type='plan'|'work'|'review'
 type Event={time:number;actor:string;text:string;key?:string}
 export type Job={
   id:string;kind:Type;key:string;state:'queued'|'running'|'done'|'failed'|'cancelled'
-  token?:string;engine?:Engine;requiredEngine?:Engine;owner?:string;until?:number;started?:number;ended?:number;error?:string
+  automatic?:boolean;token?:string;engine?:Engine;requiredEngine?:Engine;owner?:string;until?:number;started?:number;ended?:number;error?:string
   replies:Omit<Reply,'text'>[];target?:string;revision:number
 }
 export type Goal=Input & {
-  id:string;created:number;updated:number;phase:'planning'|'active'|'delivered'|'cancelled';paused:boolean
-  team?:Agent[];plan?:Plan;finalKey?:string;cards:Card[];jobs:Job[];events:Event[]
+  id:string;created:number;updated:number;phase:'planning'|'active'|'approval'|'delivered'|'cancelled';paused:boolean
+  workspace?:Workspace;team?:Agent[];plan?:Plan;finalKey?:string;cards:Card[];jobs:Job[];events:Event[]
 }
 export type Claim={goal:Goal;job:Job;engine:Engine;token:string}
 export type { Lane } from './agents.ts'
@@ -118,7 +119,10 @@ export class Store {
     return this.tx(()=>{
       const old=this.db.prepare('SELECT digest,body FROM goals WHERE request=?').get(request)
       if(old){ensure(old.digest===digest,'相同请求编号对应不同内容');return JSON.parse(String(old.body)) as Goal}
-      const g:Goal={...input,team:this.registry.team(input),id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
+      const team=this.registry.team(input)
+      ensure(input.project||team.some(a=>a.skills.some(k=>k!=='code.edit')),'需要选择支持文字任务的执行成员')
+      ensure(!input.project||team.some(a=>a.skills.includes('code.edit')),'需要选择至少一个支持 code.edit 的执行成员')
+      const g:Goal={...input,team,id:id(),created:Date.now(),updated:Date.now(),phase:'planning',paused:false,cards:[],jobs:[],events:[]}
       log(g,'你','创建目标 · '+g.title)
       queue(g,'plan')
       this.db.prepare('INSERT INTO goals VALUES (?,?,1,?,?,?)').run(g.id,g.created,request,digest,JSON.stringify(g))
@@ -215,13 +219,14 @@ export class Store {
     if(g.plan)write('plan.json',json(g.plan))
     for(const c of g.cards)for(const s of c.submissions){
       const prefix='task-'+c.spec.key+'-v'+s.version
-      write(prefix+'.md',s.content)
+      write(prefix+(g.project&&c.spec.key===g.finalKey?'.json':'.md'),s.content)
+      if(s.tests)write(prefix+'.tests.json',json(s.tests))
       if(s.audit)write(prefix+'.review.json',json(s.audit.review))
     }
     if(g.phase==='delivered'){
       const result=current(card(g,g.finalKey!))!
       ensure(result.sha256===sha(result.content),'交付文件哈希不符')
-      write('delivery.md',result.content)
+      write('delivery.md',g.workspace?.candidate?g.workspace.candidate.summary:result.content)
       write('verification.json',json(proof(g)))
     }
     write('record.json',json({...g,usage:usage(g)}))

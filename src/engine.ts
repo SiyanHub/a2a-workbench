@@ -1,17 +1,20 @@
 import { type Invoke } from './clients.ts'
 import { acceptedInputs,card,current,command,log,queue,Store,unlock,type Claim,type Goal } from './store.ts'
-import { buildPlan,decision,ensure,plannerSchema,planPrompt,reviewerSchema,reviewPrompt,sha,workPrompt } from './protocol.ts'
+import { Repository } from './workspace.ts'
+import { changes,passed,testProject,type Report } from './project.ts'
+import { buildPlan,codePrompt,decision,ensure,plannerSchema,planPrompt,reviewerSchema,reviewPrompt,sha,workPrompt } from './protocol.ts'
 
 function workContext({goal,job}:Claim){
   const c=card(goal,job.key),last=current(c),upstream=acceptedInputs(goal,c)
   const isFinal=goal.finalKey===job.key
   const checks=isFinal?[...c.spec.checks,...goal.plan!.goalChecks]:c.spec.checks
-  const context={objective:goal.objective,source:goal.source,task:{skills:c.spec.skills,title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
+  const context={objective:goal.objective,source:goal.source,project:goal.project,baseline:goal.workspace?.initial,task:{skills:c.spec.skills,title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
   return {c,last,isFinal,checks,context,upstream}
 }
 export function workerPrompt(claim:Claim){
   const {last,isFinal,context}=workContext(claim)
-  return workPrompt({...context,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined},isFinal)
+  const data={...context,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined}
+  return isFinal&&claim.goal.project?codePrompt(data):workPrompt(data,isFinal)
 }
 
 // A remote result and its metrics must commit in the same transaction.
@@ -108,7 +111,13 @@ export class EngineLoop {
     }
     try{
       if(job.kind==='plan'){
+        if(goal.project&&!goal.workspace){
+          const workspace=await new Repository(store,goal).baseline(goal.project)
+          ensure(store.owned(claim,g=>{g.workspace=workspace}),'执行权已失效')
+        }
         const skills=[...new Set((goal.team??store.registry.team(goal)).flatMap(a=>a.skills))]
+          .filter(key=>goal.project||key!=='code.edit')
+        ensure(skills.length,'请选择支持文字任务的执行成员')
         const built=await structured(plannerSchema,hint=>planPrompt(goal,hint,skills),s=>buildPlan(goal.id,goal,s,skills))
         store.finish(claim,(g,j)=>{
           ensure(g.phase==='planning'&&!g.plan,'计划已发布')
@@ -127,12 +136,28 @@ export class EngineLoop {
       const {c,last,isFinal,checks,context}=workContext(claim)
       ensure(last && last.id===job.target && sha(last.content)===last.sha256,'找不到对应版本的成果')
       const workflow=isFinal?goal.cards.map(t=>({key:t.spec.key,dependsOn:t.spec.dependsOn,state:t.state})):undefined
-      const audit=await structured(reviewerSchema,hint=>reviewPrompt({...context,isFinal,workflow,submission:last.content},hint),
-        text=>decision(goal.id,c.spec,last.id,last.content,checks,text))
+      let tests:Report|undefined
+      if(isFinal&&goal.project){
+        let proposal
+        try{proposal=changes(goal.project,last.content)}
+        catch(error){tests=[{label:'文件检查',pass:false,detail:(error as Error).message}]}
+        if(proposal)tests=await testProject(proposal.next)
+        signal.throwIfAborted()
+      }
+      const failure=tests&&!passed(tests)?tests.filter(t=>!t.pass).map(t=>t.label+' '+t.detail).join(' · ').slice(0,700):''
+      const parse=(text:string)=>decision(goal.id,c.spec,last.id,last.content,checks,text)
+      const audit=failure?parse(JSON.stringify({
+        findings:checks.map(({id})=>({checkId:id,verdict:'fail',reason:'未通过自动检查，暂缓验收',quote:''})),
+        nextAction:failure
+      })):await structured(reviewerSchema,hint=>reviewPrompt({...context,isFinal,workflow,tests,submission:last.content},hint),parse)
+      const candidate=isFinal&&goal.project&&audit.review.decision==='accept'
+        ?await new Repository(store,goal).propose(goal):undefined
       store.finish(claim,(g,j)=>{
         const target=card(g,j.key),s=current(target)
         ensure(target.state==='in_review' && s && s.id===j.target && !s.audit && s.author!==j.owner && sha(s.content)===s.sha256,'验收身份或成果版本无效')
         s.audit=audit
+        if(tests)s.tests=tests
+        if(failure){j.automatic=true;j.owner='自动检查'}
         if(audit.review.decision==='return'){
           log(g,j.owner!,'退回 v'+s.version+' · '+audit.review.nextAction,j.key)
           target.state='ready'
@@ -149,7 +174,13 @@ export class EngineLoop {
         unlock(g)
         if(isFinal){
           ensure(g.cards.every(t=>t.state==='accepted'),'仍有未通过的分支')
-          g.phase='delivered';g.paused=false
+          g.paused=false
+          if(candidate){
+            g.workspace!.candidate=candidate;g.phase='approval'
+            log(g,'协调服务','候选分支已生成，等待你审批 · '+candidate.commit.slice(0,10))
+            return
+          }
+          g.phase='delivered'
           log(g,'协调服务','已交付 · 全部任务通过，整体验收完成')
         }
       })
