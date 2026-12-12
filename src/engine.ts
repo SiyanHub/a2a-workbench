@@ -2,6 +2,34 @@ import { type Invoke } from './clients.ts'
 import { acceptedInputs,card,current,command,log,queue,Store,unlock,type Claim,type Goal } from './store.ts'
 import { buildPlan,decision,ensure,plannerSchema,planPrompt,reviewerSchema,reviewPrompt,sha,workPrompt } from './protocol.ts'
 
+function workContext({goal,job}:Claim){
+  const c=card(goal,job.key),last=current(c),upstream=acceptedInputs(goal,c)
+  const isFinal=goal.finalKey===job.key
+  const checks=isFinal?[...c.spec.checks,...goal.plan!.goalChecks]:c.spec.checks
+  const context={objective:goal.objective,source:goal.source,task:{skills:c.spec.skills,title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
+  return {c,last,isFinal,checks,context,upstream}
+}
+export function workerPrompt(claim:Claim){
+  const {last,isFinal,context}=workContext(claim)
+  return workPrompt({...context,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined},isFinal)
+}
+
+// A remote result and its metrics must commit in the same transaction.
+export function submitWork(store:Store,claim:Claim,text:string,metrics?:Omit<import('./clients.ts').Reply,'text'>){
+  const {goal,job,engine}=claim
+  const upstream=acceptedInputs(goal,card(goal,job.key))
+  ensure(text.trim().length>0&&text.length<=24000,'交付物为空或超出 24000 字')
+  return store.finish(claim,(g,j)=>{
+    if(metrics)j.replies.push(metrics)
+    const target=card(g,j.key)
+    ensure(target.state==='running'&&target.submissions.length+1===job.revision,'交差版本冲突')
+    const s={id:j.id,author:j.owner!,engine,version:j.revision,at:Date.now(),content:text,sha256:sha(text),inputs:upstream.map(({content,...info})=>info)}
+    target.submissions.push(s);target.state='in_review'
+    log(g,j.owner!,'提交 v'+s.version+' · '+target.spec.title,j.key)
+    queue(g,'review',j.key,s.id)
+  })
+}
+
 export class EngineLoop {
   store:Store
   call:Invoke
@@ -91,23 +119,12 @@ export class EngineLoop {
         })
         return
       }
-      const c=card(goal,job.key),last=current(c),upstream=acceptedInputs(goal,c)
-      const isFinal=goal.finalKey===job.key
-      const checks=isFinal?[...c.spec.checks,...goal.plan!.goalChecks]:c.spec.checks
-      const context={objective:goal.objective,source:goal.source,task:{skills:c.spec.skills,title:c.spec.title,instruction:c.spec.instruction},checks,upstream}
       if(job.kind==='work'){
-        const text=await run(workPrompt({...context,previous:last?{content:last.content,fix:last.audit?.review.nextAction}:undefined},isFinal))
-        ensure(text.trim().length>0&&text.length<=24000,'交付物为空或超出 24000 字')
-        store.finish(claim,(g,j)=>{
-          const target=card(g,j.key)
-          ensure(target.state==='running'&&target.submissions.length+1===job.revision,'交差版本冲突')
-          const s={id:j.id,author:j.owner!,engine,version:j.revision,at:Date.now(),content:text,sha256:sha(text),inputs:upstream.map(({content,...info})=>info)}
-          target.submissions.push(s);target.state='in_review'
-          log(g,j.owner!,'提交 v'+s.version+' · '+target.spec.title,j.key)
-          queue(g,'review',j.key,s.id)
-        })
+        const text=await run(workerPrompt(claim))
+        submitWork(store,claim,text)
         return
       }
+      const {c,last,isFinal,checks,context}=workContext(claim)
       ensure(last && last.id===job.target && sha(last.content)===last.sha256,'找不到对应版本的成果')
       const workflow=isFinal?goal.cards.map(t=>({key:t.spec.key,dependsOn:t.spec.dependsOn,state:t.state})):undefined
       const audit=await structured(reviewerSchema,hint=>reviewPrompt({...context,isFinal,workflow,submission:last.content},hint),

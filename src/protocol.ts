@@ -28,7 +28,7 @@ export function normalize(body:unknown):Input{
   const x=body as Input
   ensure(nonempty(x?.objective,4000),'请填写 1 至 4000 字的目标')
   ensure(typeof x.source==='string' && x.source.length<=24000,'资料最多 24000 字')
-  ensure(typeof x.lead==='string' && Array.isArray(x.workers) && x.workers.length>=1 && x.workers.length<=12 && x.workers.every(w=>typeof w==='string'),'选择负责人和执行成员')
+  ensure(typeof x.lead==='string' && Array.isArray(x.workers) && x.workers.length>=1 && x.workers.length<=32 && x.workers.every(w=>typeof w==='string'),'选择负责人和执行成员')
   const title=nonempty(x.title,80)?x.title.trim():x.objective.trim().slice(0,35)
   return {title,objective:x.objective.trim(),source:x.source.trim(),lead:x.lead,workers:[...new Set(x.workers)]}
 }

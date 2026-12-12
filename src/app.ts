@@ -6,6 +6,7 @@ import type { ServerResponse } from 'node:http'
 import { inspectAll,type Invoke } from './clients.ts'
 import { normalize,sample } from './protocol.ts'
 import { Store,card,current,type Goal } from './store.ts'
+import { Devices } from './devices.ts'
 import { EngineLoop } from './engine.ts'
 import { proof,usage } from './proof.ts'
 
@@ -21,13 +22,14 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   const observers=new Set<ServerResponse>()
   const notify=(g:Goal)=>{for(const res of observers)res.write('data: '+g.id+'\n\n')}
   const loop=new EngineLoop(store,options.call??store.registry.call,notify)
+  const devices=new Devices(store,loop)
   let includeClaude=false
   const health=()=>store.registry.health(includeClaude,options.health)
   let status:Awaited<ReturnType<typeof health>>|undefined,probe:ReturnType<typeof health>|undefined,checked=0
   async function clients(fresh=false){
-    if(status&&!fresh&&Date.now()-checked<60000)return status
+    if(status&&!fresh&&Date.now()-checked<60000)return [...status,...devices.members()]
     if(!probe)probe=health().then(s=>{status=s;checked=Date.now();return s}).finally(()=>{probe=undefined})
-    return probe
+    return [...await probe,...devices.members()]
   }
   app.addHook('onRequest',async(req,reply)=>{
     const h=req.headers
@@ -45,7 +47,7 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   ]){
     app.get(url,async(_req,reply)=>reply.type(type).send(readFileSync(new URL(path,import.meta.url))))
   }
-  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.4.0'}))
+  app.get('/api/ping',async()=>({app:'a2a-workbench',version:'0.5.0'}))
   app.post('/api/stop',async(_req,reply)=>{
     if(store.list(true).some(g=>g.jobs.some(j=>j.state==='running'||(j.state==='queued'&&!g.paused))))
       return reply.code(409).send({error:'当前有任务在运行，请先暂停并等待在途调用结束，或在看板停止目标。'})
@@ -58,6 +60,17 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
     if(probe)await probe
     includeClaude=true
     return clients(true)
+  })
+  app.get('/api/devices',async()=>devices.status())
+  app.post('/api/devices/:action',async req=>{
+    const {action}=req.params as {action:string}
+    const {host,id}=req.body as {host:string;id:string}
+    if(action==='open')await devices.open(host)
+    else if(action==='close')await devices.close()
+    else if(action==='invite')return devices.issue()
+    else if(action==='withdraw')devices.invite=undefined
+    else devices.control(id,action)
+    return devices.status()
   })
   app.get('/api/goals',async()=>store.list().map(g=>({id:g.id,title:g.title,phase:g.phase,created:g.created,
     updated:g.updated,paused:g.paused,failed:g.jobs.some(j=>j.state==='failed'),count:g.cards.length,accepted:g.cards.filter(c=>c.state==='accepted').length})))
@@ -72,8 +85,8 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
   })
   app.post('/api/goals',async(req,reply)=>{
     const input=normalize(req.body)
-    store.registry.team(input)
     const health=await clients(true)
+    store.registry.team(input)
     const missing=health.find(s=>!s.ready&&(input.workers.includes(s.engine)||s.engine===input.lead))
     if(missing)return reply.code(409).send({error:missing.name+' '+missing.status+'，请检查本机连接后刷新状态'})
     const request=(req.body as {requestId?:string}).requestId
@@ -104,7 +117,7 @@ export function createApp(dir:string,options:{call?:Invoke;health?:typeof inspec
       .send(readFileSync(join(store.folder(goal),file)))
   })
   app.addHook('onReady',async()=>{loop.start()})
-  app.addHook('preClose',async()=>{for(const res of observers)res.end();await loop.stop()})
+  app.addHook('preClose',async()=>{for(const res of observers)res.end();await devices.close();await loop.stop()})
   app.addHook('onClose',async()=>store.close())
-  return {app,store,loop}
+  return {app,store,loop,devices}
 }

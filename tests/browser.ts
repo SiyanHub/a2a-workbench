@@ -92,6 +92,11 @@ try{
       await check()
       assert((await page.locator('.skillList').first().innerText()).includes('资料提取'))
       if(width<=1030)await action('menu')
+      await action('devices')
+      await page.locator('#listen-host').waitFor()
+      assert.equal(await page.locator('#listen-host').inputValue(),'127.0.0.1')
+      await check()
+      if(width<=1030)await action('menu')
       await action('board')
     }
     console.log('OK viewport',width)
@@ -111,6 +116,17 @@ try{
   }
   await action('connect')
   await page.locator('.connect .panel').first().waitFor()
+  if(!live){
+    await action('devices')
+    await action('listen')
+    await action('invite')
+    await page.locator('[data-do=copy-invite]').waitFor()
+    await action('withdraw')
+    await page.locator('[data-do=copy-invite]').waitFor({state:'detached'})
+    page.once('dialog',d=>d.accept())
+    await action('disconnect')
+    await page.locator('#listen-host').waitFor()
+  }
   await action('files')
   await click('.library button')
   await page.locator('.filecard').waitFor()

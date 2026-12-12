@@ -6,7 +6,7 @@ import { available,callLocal,type Local } from './local.ts'
 
 export const textSkills=['text.compose','text.extract','text.analyze']
 
-export type Agent={engine:string;name:string;skills:string[];lead:boolean;kind:'cli'|Local['kind'];binding:string}
+export type Agent={engine:string;name:string;skills:string[];lead:boolean;kind:'cli'|'remote'|Local['kind'];binding:string}
 export type Lane={name:string;type:'lead'|'worker';engine:string;spare?:boolean}
 export const builtin:Agent[]=engines.map(engine=>({
   engine,name:names[engine],skills:[...textSkills],lead:true,kind:'cli',binding:engine
@@ -22,7 +22,7 @@ export function loadAgents(dir:string){
   const ports=new Set<number>()
   const key=(s:unknown)=>typeof s==='string'&&/^[a-z][a-z0-9._-]{0,31}$/.test(s)
   return data.map((a,i):Local=>{
-    if(!a||!key(a.engine)||!['http','xingyao'].includes(a.kind)||!Number.isInteger(a.port)||a.port<1024||a.port>65535||
+    if(!a||!key(a.engine)||a.engine.startsWith('device-')||!['http','xingyao'].includes(a.kind)||!Number.isInteger(a.port)||a.port<1024||a.port>65535||
       typeof a.name!=='string'||!a.name.trim()||a.name.length>24||/[\x00-\x1f]/.test(a.name)||
       seen.has(a.engine)||seen.has(a.name.trim().toLowerCase())||ports.has(a.port)||
       !Array.isArray(a.skills)||!a.skills.length||a.skills.length>12||!a.skills.every(key)||new Set(a.skills).size!==a.skills.length||
@@ -46,13 +46,25 @@ export class Registry{
       ...(lead?[{engine,name:name+' · 02',type:'worker' as const,spare:true}]:[])
     ])
   }
-  get(engine:string){return this.agents.find(a=>a.engine===engine)}
+  hasHub=false
+  remote:()=>Array<Agent & {ready:boolean;status:string;version:string}>=()=>[]
+  get(engine:string){
+    return this.agents.find(a=>a.engine===engine)??this.remote().find(a=>a.engine===engine)
+  }
+  available(engine:string){
+    return !engine.startsWith('device-')||this.remote().some(a=>a.engine===engine&&a.ready)
+  }
+  remoteLane(engine:string):Lane|undefined{
+    const agent=this.get(engine)
+    if(agent?.kind==='remote')return {engine,type:'worker',name:agent.name+' · 01'}
+  }
   team(input:{lead:string;workers:string[]}){
     if(!this.get(input.lead)?.lead)throw Error('请选择已注册的主 Agent')
     return input.workers.map(id=>{
       const agent=this.get(id)
       if(!agent)throw Error('未注册的执行成员 · '+id)
-      return agent
+      const {engine,name,kind,skills,lead,binding}=agent
+      return {engine,name,kind,skills,lead,binding}
     })
   }
   async health(includeClaude=false,cli=inspectAll){

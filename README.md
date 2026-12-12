@@ -1,17 +1,19 @@
 # A2A Workbench · 通用多 Agent 协作系统
 
-本机版 v0.4.0 · 2026-12-12
+局域网协作版 v0.5.0 · 2026-12-12
 
-输入目标和资料，主 Agent 拆解任务、审核提交并安排返工，执行成员按能力并行领取任务，最后交付 Markdown。你可以在看板上查阅每次提交、审核理由和引用。当前仅支持本机单用户，尚未接入外部 A2A 协议服务。
+输入目标和资料，主 Agent 拆解任务、审核提交并安排返工，执行成员按能力并行领取任务，最后交付 Markdown。你可以在看板上查阅每次提交、审核理由和引用。本机管理页面支持单用户操作，可以额外连接可信局域网内的 Worker。当前使用项目自己的设备接口，尚未接入外部 A2A 协议服务。
 
 默认使用 Codex。可手动启用 Claude Code，或注册星瑶专用实例和自定义本机 HTTP 成员。通过「本机连接」查看能力和状态，在「执行记录」查看各成员返回的用量。参见[扩展成员接入与离线验证](docs/06-本机成员接入.md)。
 
+**连接另一台电脑**　从「设备管理」生成配对码，执行电脑完成配对，双方核对编号后再开始接单。查看[设备接入、断线恢复与独立 Worker 包](docs/07-设备管理与接单.md)。
+
 ## 首次安装
 
-已在 Windows 上验证。请准备 Node.js 24.12 或更高版本。要运行真实任务，还需安装并登录 Codex CLI。
+已在 Windows 上验证。请准备 Node.js 24.12 或更高版本。首次启用设备连接及运行设备测试需要 OpenSSL 3 或更高版本。默认运行真实任务还需安装并登录 Codex CLI。
 
 ```powershell
-git clone https://github.com/SiyanHub/a2a-workbench.git
+git clone -b feat/device-workers-v0.5 https://github.com/SiyanHub/a2a-workbench.git
 cd a2a-workbench
 npm.cmd ci --ignore-scripts
 npm.cmd run doctor
@@ -76,6 +78,6 @@ flowchart TB
 
 ## 接下来的验收目标
 
-v0.3 已用 Codex 跑通周报。v0.4 离线验证了三成员分工、退回补交、版本核对与审核中断恢复，星瑶和 Claude Code 使用本机模拟模型。下一步可验证跨客户端真实交付，再以软件检查作为第二个用例。
+v0.3 已用 Codex 跑通周报。v0.4 离线验证了三成员分工、退回补交、版本核对与审核中断恢复，星瑶和 Claude Code 使用本机模拟模型。v0.5 在同一台电脑上用独立进程离线验证了 HTTPS 配对、接单、撤销和断线补交。下一步用两台实体电脑验证跨机协作。
 
-本机版使用 TypeScript、单个协调服务、本地 SQLite 与文件存储。后续多台执行电脑可通过接口加入。需要多台协调服务器共同写入或高可用时，再迁移至 PostgreSQL 和共享对象存储。
+本机版使用 TypeScript、单个协调服务、本地 SQLite 与文件存储。远程工作进程通过独立 HTTPS 接口领取任务。需要多台协调服务器共同写入或高可用时，再迁移至 PostgreSQL 和共享对象存储。

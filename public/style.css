@@ -216,3 +216,14 @@ blockquote{margin:9px 0 0;padding:5px 10px;background:#eff6f3;border-left:2px so
 .meter small{flex:none}
 .meter span{text-align:right}
 .connect .row,.proof{flex-wrap:wrap}
+
+.deviceBox{display:grid;gap:12px;align-content:start;overflow-wrap:anywhere;margin-bottom:20px}
+.deviceBox .row{flex-wrap:wrap}
+.deviceBox select{max-width:245px;margin:0}
+.deviceBox code{font-size:13px;background:var(--canvas);padding:10px;border-radius:7px}
+.deviceBox .hint{margin:0}
+.deviceList{margin-top:16px}
+.deviceList .deviceBox{margin-bottom:0}
+.deviceList p{margin:0}
+.deviceList b{color:var(--green);letter-spacing:1px}
+@media(max-height:665px){#rail{overflow:auto}.brand{height:54px}#nav{margin:0 0 12px}}

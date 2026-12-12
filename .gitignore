@@ -9,3 +9,7 @@ playwright-report/
 *.pem
 *.key
 .npmrc
+
+worker.json
+worker-result.json*
+dist/

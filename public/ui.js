@@ -5,7 +5,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,s=>({'&':'&amp;','<':'&lt;','>':'&
 const memberName=id=>esc(goal?.team?.find(a=>a.engine===id)?.name??clients.find(a=>a.engine===id)?.name??id)
 const skillName=k=>esc(new Map([['text.extract','资料提取'],['text.analyze','分析判断'],['text.compose','撰写合成']]).get(k)??k)
 const skillList=skills=>skills.map(skillName).join(' · ')
-const pages={board:['columns-3','任务看板'],files:['folder-open','成果库'],connect:['cable','本机连接']}
+const pages={board:['columns-3','任务看板'],files:['folder-open','成果库'],connect:['cable','本机连接'],devices:['monitor-smartphone','设备管理']}
 const stage={ready:'待领取',blocked:'等前置',running:'执行中',in_review:'待验收',accepted:'已通过',failed:'需处理',cancelled:'已取消'}
 const phase={active:'执行中',planning:'拆解中',delivered:'已交付',cancelled:'已取消',paused:'已暂停',failed:'需处理'}
 const time=t=>new Date(t).toLocaleTimeString('zh-CN',{hour12:false})
@@ -138,10 +138,43 @@ function files(){
   const list=ids.filter(g=>g.phase==='delivered')
   return `<h1>成果库</h1><p class="brief">已通过主 Agent 验收的最终成果保存在本机，可查看对应的任务记录。</p>${list.length?'<section class="panel">'+list.map(g=>`<div class="library"><button data-goal="${g.id}">${icon('file-text')}<span>${esc(g.title)}<small>${date(g.updated)} · ${g.count} 项已验收</small></span></button>${download(g.id,'delivery.md','下载','link')}</div>`).join('')+'</section>':empty('folder-open','等待第一份交付','完成目标后可在此下载成果。')}`
 }
+let fleet,invitation,selectedHost
+async function loadDevices(){
+  const [snapshot,list]=await Promise.all([api('devices'),api('clients')])
+  fleet=snapshot;clients=list
+  if(invitation?.expires!==fleet.expires||invitation?.expires<=Date.now())invitation=null
+  if(view==='devices')render()
+}
+function devicePanel(){
+  if(!fleet)return '<h1>设备管理</h1><p>正在读取设备状态…</p>'
+  const active=fleet.host
+  const open=active?btn('disconnect','关闭连接','power'):btn('listen','开启连接','plug','button primary')
+  const labels={pending:'待授权',active:'已授权',paused:'已暂停'}
+  return `<div class="row"><h1>设备管理</h1>${btn('reload-devices','刷新','refresh-cw')}</div>
+    <p class="brief">远程设备主动领取文字任务。主 Agent 在本机拆解和验收，只有手动勾选的设备能收到任务资料。</p>
+    <section class="panel deviceBox">
+      <div class="row"><h2>${icon('network')}设备连接</h2>${tag(active?'accepted':'blocked',active?'已开启':'已关闭')}</div>
+      <div class="row">${active?'<strong>https://'+esc(active)+':'+fleet.port+'</strong>':'<select id="listen-host" aria-label="本机监听地址">'+fleet.addresses.map(h=>'<option '+(h===(selectedHost||'127.0.0.1')?'selected':'')+' value="'+esc(h)+'">'+esc(h)+(h==='127.0.0.1'?' · 仅本机':' · 局域网')+'</option>').join('')+'</select>'}${open}</div>
+      <small>默认只允许本机联调。跨电脑使用时选择可信局域网地址，Worker 使用 HTTPS 端口 4738。工作台重启后需要重新开启。</small>
+      ${active?`<div class="row">${btn('invite','生成配对码','key-round','button primary')}${fleet.expires>Date.now()?btn('withdraw','作废配对码','x'):''}</div>
+        ${invitation?'<div class="hint">配对码仅可使用一次，'+time(invitation.expires)+' 过期。请私下交给设备主人。 '+btn('copy-invite','复制配对码','copy','link')+'</div>':''}
+        <p>另一台电脑解压 Worker 包，运行 pair.cmd 并粘贴配对码，核对编号并授权后运行 run.cmd。使用源码也可执行以下两条命令。</p>
+        <code>npm run worker -- pair codex 办公电脑</code><code>npm run worker -- run</code>` :''}
+    </section>
+    <h2>已登记设备 · ${fleet.devices.length}</h2>
+    <div class="connect deviceList">${fleet.devices.map(d=>`<section class="panel deviceBox" data-device="${d.id}">
+      <div class="row"><h2>${icon('monitor')}${esc(d.name)}</h2>${tag(d.online?'accepted':'blocked',d.online?'在线':'离线')}</div>
+      <p>核对编号 <b>${d.id.slice(-6)}</b> · ${esc(d.adapter)} · ${labels[d.state]}</p>
+      <p>${skillList(d.skills)}</p>
+      <small>负载 ${d.busy?'1 / 1':'0 / 1'} · 最近连接 ${d.seen?date(d.seen):'等待 Worker 启动'}</small>
+      <div class="row">${d.state==='pending'?btn('device-approve','核对并授权','check'):d.state==='active'?btn('device-pause','暂停接单','pause'):btn('device-resume','恢复接单','play')}${btn('device-revoke','撤销','unlink','link')}</div>
+    </section>`).join('')||'<p class="brief">还没有设备。开启连接后可生成配对码。</p>'}</div>`
+}
+$('#main').addEventListener('change',e=>{if(e.target.id==='listen-host')selectedHost=e.target.value})
 function connections(){
   return `<div class="row"><h1>本机连接</h1>${btn('refresh','刷新状态','refresh-cw')}</div>
-  <p class="brief">可使用本机命令行客户端，或在数据目录的 agents.json 注册星瑶和本机 HTTP 成员，重启后生效。</p>
-  <div class="connect">${clients.map(c=>{
+  <p class="brief">可使用本机命令行客户端，或在数据目录的 agents.json 注册星瑶和本机 HTTP 成员，重启后生效。远程成员请前往「设备管理」。</p>
+  <div class="connect">${clients.filter(c=>c.kind!=='remote').map(c=>{
     const skills='<p class="skillList">'+skillList(c.skills)+'</p>'
     if(c.kind!=='cli')return `<section class="panel"><div class="row"><h2>${logo(c.engine)}${esc(c.name)}</h2>${tag(c.ready?'accepted':'failed',c.status)}</div>
       <p>${esc(c.version)} · 仅执行 · 新建目标时手动选择</p>${skills}
@@ -157,7 +190,7 @@ function connections(){
 }
 function render(){
   nav()
-  $('#main').innerHTML=view==='board'?board(goal):view==='files'?files():connections()
+  $('#main').innerHTML=view==='board'?board(goal):view==='files'?files():view==='devices'?devicePanel():connections()
   if($('#drawer').open)detail()
   ticks()
 }
@@ -197,17 +230,18 @@ function fill(data){
   $('#name').value=data.title;$('#objective').value=data.objective;$('#source').value=data.source
 }
 async function create(reuse){
-  if(!clients.length) await refresh(true)
+  clients=await api('clients')
   $('#goal-form').reset()
   formId=crypto.randomUUID()
   $('#form-error').textContent=''
   $('#lead').innerHTML=clients.filter(c=>c.lead).map(c=>`<option value="${c.engine}" ${c.ready?'':'disabled'}>${esc(c.name)}${c.ready?'':' · '+esc(c.status)}</option>`).join('')
-  $('#workers').innerHTML=clients.map(c=>`<label title="${esc(c.status)}"><input type="checkbox" name="member" value="${c.engine}" ${c.ready?(c.kind==='cli'?'checked':''):'disabled'}>${esc(c.name)}${c.kind==='cli'?'':' · '+skillList(c.skills)}</label>`).join('')
+  $('#workers').innerHTML=clients.map(c=>`<label title="${esc(c.status)}"><input type="checkbox" name="member" value="${c.engine}" ${c.ready?(c.kind==='cli'?'checked':''):'disabled'}>${c.kind==='remote'?'远程 · ':''}${esc(c.name)}${c.kind==='cli'?'':' · '+skillList(c.skills)}</label>`).join('')
   const ready=clients.filter(c=>c.ready&&c.lead)
   if(ready.length)$('#lead').value=ready[0].engine
   $('#submit').disabled=!ready.length
   $('#notice').textContent=(!ready.length?'请先到「本机连接」完成登录。':ready.length===1?'当前仅 '+ready[0].name+' 已登录，会用独立会话执行。':'')+' 任务资料会提交给所选模型服务，使用其现有额度。每项最多自动返工 2 次。'
-  if(clients.some(c=>c.kind!=='cli'))$('#notice').textContent+=' 勾选本机扩展将发送完整资料。星瑶可能保存和引用记忆，请使用专用实例。'
+  if(clients.some(c=>c.kind==='http'||c.kind==='xingyao'))$('#notice').textContent+=' 勾选本机扩展将发送完整资料。星瑶可能保存和引用记忆，请使用专用实例。'
+  if(clients.some(c=>c.kind==='remote'))$('#notice').textContent+=' 勾选远程设备将发送完整资料、相关上游成果和返工意见，并使用设备端额度。'
   if(reuse&&goal)fill(goal)
   $('#compose').showModal()
 }
@@ -255,6 +289,26 @@ document.addEventListener('click',async e=>{
       try{await refresh(true);showToast('连接状态已更新')}finally{target.disabled=false}
       return
     }
+    if(a==='devices'||a==='reload-devices'){view='devices';await loadDevices();return}
+    if(a==='copy-invite'){
+      if(!invitation||invitation.expires<=Date.now())throw Error('配对码已失效')
+      await navigator.clipboard.writeText(invitation.code);showToast('已复制一次性配对码');return
+    }
+    if(['listen','disconnect','invite','withdraw'].includes(a)||a?.startsWith('device-')){
+      const action=({listen:'open',disconnect:'close'})[a]||a.replace('device-','')
+      const host=$('#listen-host')?.value,id=target.closest('[data-device]')?.dataset.device
+      if(action==='open'&&host!=='127.0.0.1'&&!confirm('允许局域网设备连接 '+host+':4738？请只在可信网络开启。'))return
+      if(action==='close'&&!confirm('关闭设备连接？在途任务可能过期，已产生的用量不会撤销。'))return
+      if(action==='approve'&&!confirm('确认设备端显示编号 '+id.slice(-6)+'，并允许它参与今后手动选择的目标？'))return
+      if(action==='revoke'&&!confirm('撤销设备授权？相关未完成目标会暂停，需停止后重新发起。'))return
+      target.disabled=true
+      try{
+        const result=await api('devices/'+action,{host,id})
+        invitation=action==='invite'?result:invitation
+        await loadDevices()
+      }finally{target.disabled=false}
+      return
+    }
     if(a in pages){view=a;render();window.scrollTo(0,0);return}
     if(['overview','history','source','kanban'].includes(a)){tab=a;render();return}
     if(['retry','pause','resume','cancel'].includes(a)){
@@ -270,6 +324,7 @@ async function init(){
   ;({token,sample}=await api('init'))
   await update()
   refresh(false).catch(e=>showToast(e.message))
+  setInterval(()=>{if(view==='devices'&&fleet?.host&&!document.hidden)loadDevices().catch(e=>showToast(e.message))},5000)
   const stream=new EventSource('/api/events')
   stream.onopen=()=>{$('#live').textContent='实时同步';$('#live').className='online'}
   stream.onerror=()=>{$('#live').textContent='重新连接中';$('#live').className='warn'}

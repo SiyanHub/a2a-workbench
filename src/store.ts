@@ -50,7 +50,7 @@ export function unlock(g:Goal){
     }
   }
 }
-function failJob(g:Goal,j:Job,message:string){
+export function failJob(g:Goal,j:Job,message:string){
   j.state='failed';j.error=message;j.ended=Date.now()
   if(j.key)card(g,j.key).state='failed'
   log(g,j.owner||'协调服务',message,j.key)
@@ -130,15 +130,18 @@ export class Store {
   }
   checkBindings(){
     for(const goal of this.list(true)){
-      if(this.compatible(goal))continue
+      if(this.compatible(goal)||goal.team?.some(a=>a.kind==='remote')&&!this.registry.hasHub)continue
       this.change(goal.id,g=>{
         for(const job of g.jobs)if(job.state==='queued')failJob(g,job,'成员配置已改变，请恢复原配置并重启后重试')
       })
     }
   }
   claim(lane:Lane):Claim|undefined{
-    if(!this.registry.lanes.some(l=>l.engine===lane.engine&&l.type===lane.type&&l.name===lane.name&&l.spare===lane.spare))return
+    const remote=this.registry.remoteLane(lane.engine)
+    const lanes=remote?[remote]:this.registry.lanes
+    if(!lanes.some(l=>l.engine===lane.engine&&l.type===lane.type&&l.name===lane.name&&l.spare===lane.spare))return
     return this.tx(()=>{
+      if(!this.registry.available(lane.engine))return
       const goals=this.list(true)
       if(goals.some(g=>g.jobs.some(j=>j.state==='running'&&j.owner===lane.name)))return
       for(const goal of goals){
@@ -150,14 +153,16 @@ export class Store {
           if(j.kind!=='work')return false
           const skills=card(goal,j.key).spec.skills
           const candidates=(goal.team??this.registry.team(goal)).filter(a=>
-            (!j.requiredEngine||a.engine===j.requiredEngine)&&skills.every(k=>a.skills.includes(k)))
+            this.registry.available(a.engine)&&(!j.requiredEngine||a.engine===j.requiredEngine)&&skills.every(k=>a.skills.includes(k)))
           const me=candidates.find(a=>a.engine===lane.engine)
           if(!me)return false
           // Prefer idle, less-used members, then specialists for a matching skill.
           const count=(id:string)=>goal.jobs.filter(x=>x.kind==='work'&&x.engine===id).length
-          return !candidates.some(a=>a!==me&&
-            !goals.some(g=>g.jobs.some(x=>x.kind==='work'&&x.state==='running'&&x.engine===a.engine))&&
-            (count(a.engine)<count(me.engine)||(count(a.engine)===count(me.engine)&&a.skills.length<me.skills.length)))
+          return !candidates.some(a=>{
+            if(a===me||goals.some(g=>g.jobs.some(x=>x.kind==='work'&&x.state==='running'&&x.engine===a.engine)))return false
+            const diff=count(a.engine)-count(me.engine)||a.skills.length-me.skills.length
+            return diff<0||(diff===0&&a.kind==='remote'&&me.kind!=='remote')
+          })
         })
         if(!job)continue
         const c=card(goal,job.key)
